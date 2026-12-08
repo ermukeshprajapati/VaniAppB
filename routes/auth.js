@@ -258,8 +258,6 @@
 
 // module.exports = router;
 
-
-
 const express = require("express");
 const { body, validationResult } = require("express-validator");
 
@@ -279,11 +277,11 @@ function validateRequest(req, res, next) {
     return res.status(400).json({
       status: "error",
       message: "Validation failed",
-      errors: errors.array()
+      errors: errors.array(),
     });
   }
 
-  next();
+  return next();
 }
 
 // =====================================================
@@ -310,7 +308,7 @@ router.post(
   "/send-otp",
   [
     phoneValidation,
-    validateRequest
+    validateRequest,
   ],
   authController.sendOTP
 );
@@ -332,7 +330,7 @@ router.post(
       .matches(/^\d{6}$/)
       .withMessage("OTP must be 6 digits"),
 
-    validateRequest
+    validateRequest,
   ],
   authController.verifyOTP
 );
@@ -340,10 +338,20 @@ router.post(
 // =====================================================
 // REFRESH TOKEN
 // POST /api/auth/refresh
+// Public route.
+// Refresh token is validated inside authService.
 // =====================================================
 
 router.post(
   "/refresh",
+  [
+    body("refreshToken")
+      .trim()
+      .notEmpty()
+      .withMessage("Refresh token is required"),
+
+    validateRequest,
+  ],
   authController.refresh
 );
 
@@ -376,7 +384,16 @@ router.put(
 
 router.post(
   "/logout",
-  protect,
+  [
+    protect,
+
+    body("refreshToken")
+      .trim()
+      .notEmpty()
+      .withMessage("Refresh token is required"),
+
+    validateRequest,
+  ],
   authController.logout
 );
 
