@@ -1,167 +1,196 @@
-// // // const jwt = require('jsonwebtoken');
-// // // const User = require('../models/User');
-// // // const Worker = require('../models/Worker');
 
-// // // /**
-// // //  * Middleware: protect
-// // //  * Purpose: Verify Dynamic JWT Token from request headers and attach user to req.user using MongoDB.
-// // //  */
-// // // async function protect(req, res, next) {
-// // //   try {
-// // //     const authHeader = req.headers.authorization || '';
-// // //     let token = null;
+const jwt = require("jsonwebtoken");
 
-// // //     // चेक करें कि हेडर मौजूद है और 'Bearer ' से शुरू हो रहा है
-// // //     if (authHeader && authHeader.startsWith('Bearer ')) {
-// // //       // 'Bearer ' के बाद की पूरी टोकन स्ट्रिंग को डायनेमिकली अलग करें
-// // //       token = authHeader.slice(7);
-// // //     }
+const User = require("../models/User");
+const Worker = require("../models/Worker");
+const Admin = require("../models/Admin");
 
-// // //     // अगर हेडर में टोकन नहीं मिला
-// // //     if (!token) {
-// // //       return res.status(401).json({ status: 'error', message: 'Authentication token missing.' });
-// // //     }
+// =====================================================
+// AUTHENTICATION MIDDLEWARE
+// Verify JWT and attach authenticated account to req.user
+// =====================================================
 
-// // //     // टोकन को वेरीफाई करें (Environment Secret या बैकअप 'SUPER_SECRET_KEY' का उपयोग करके)
-// // //     const secret = process.env.JWT_SECRET || 'SUPER_SECRET_KEY';
-// // //     const decoded = jwt.verify(token, secret);
-
-// // //     // MongoDB डेटाबेस से सीधे यूजर का डेटा निकालें
-// // //     const user = decoded.role === "worker"
-// // //       ? await Worker.findById(decoded.id)
-// // //       : await User.findById(decoded.id);
-
-// // //     // यदि यूजर डेटाबेस में नहीं है या उसका अकाउंट एक्टिव नहीं है
-// // //     if (
-// // //       !user ||
-// // //       (decoded.role === "worker"
-// // //         ? ["blocked", "rejected"].includes(user.status)
-// // //         : user.status !== "active")
-// // //     ) {
-// // //       return res.status(401).json({ status: 'error', message: 'User is not authorized.' });
-// // //     }
-
-// // //     // रिक्वेस्ट ऑब्जेक्ट में यूजर डेटा और उसकी ID सिंक करके अटैच करें
-// // //     req.user = user;
-     
-// // //     next(); // अगले प्रोसेस या कंट्रोलर पर जाएँ
-// // //   } catch (error) {
-// // //     // अगर टोकन एक्सपायर हो गया है या गलत है
-// // //     return res.status(401).json({ status: 'error', message: 'Invalid or expired token.' });
-// // //   }
-// // // }
-
-// // // /**
-// // //  * Middleware: authorizeRoles
-// // //  * Purpose: Restrict access based on user roles (e.g., admin)
-// // //  */
-// // // function authorizeRoles(...roles) {
-// // //   return (req, res, next) => {
-// // //     if (!req.user || !roles.includes(req.user.role)) {
-// // //       return res.status(403).json({ status: 'error', message: 'Access denied.' });
-// // //     }
-// // //     next();
-// // //   };
-// // // }
-
-// // // module.exports = { protect, authorizeRoles };
-
-const jwt = require('jsonwebtoken');
-const User = require('../models/User');
-const Worker = require('../models/Worker');
-const Admin = require('../models/Admin');
-
-/**
- * Middleware: protect
- * Purpose: Verify JWT Token and attach user to req.user
- */
 async function protect(req, res, next) {
   try {
-    const authHeader = req.headers.authorization || '';
-    let token = null;
+    const authHeader = req.headers.authorization || "";
 
-    // Check if Authorization header exists and starts with 'Bearer '
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.slice(7); // Remove 'Bearer ' prefix
+    if (!authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        status: "error",
+        message: "Authentication token missing.",
+      });
     }
+
+    const token = authHeader.slice(7).trim();
 
     if (!token) {
       return res.status(401).json({
-        status: 'error',
-        message: 'Authentication token missing.'
+        status: "error",
+        message: "Authentication token missing.",
       });
     }
 
-    // Verify token
-    const secret = process.env.JWT_SECRET || 'SUPER_SECRET_KEY';
+    const secret = process.env.JWT_SECRET;
+
+    if (!secret) {
+      console.error("JWT_SECRET is not configured.");
+
+      return res.status(500).json({
+        status: "error",
+        message: "Authentication configuration error.",
+      });
+    }
+
+    // Verify JWT
     const decoded = jwt.verify(token, secret);
+
+    if (!decoded || !decoded.id || !decoded.role) {
+      return res.status(401).json({
+        status: "error",
+        message: "Invalid authentication token.",
+      });
+    }
 
     let user;
 
-    // Find user based on role
-    if (decoded.role === 'worker') {
+    // =================================================
+    // WORKER AUTHENTICATION
+    // =================================================
+
+    if (decoded.role === "worker") {
       user = await Worker.findById(decoded.id);
-    } else if (decoded.role === 'admin') {
-      user = await Admin.findById(decoded.id);
-    } else {
-      user = await User.findById(decoded.id);
+
+      if (
+        !user ||
+        ["blocked", "rejected"].includes(user.status)
+      ) {
+        return res.status(401).json({
+          status: "error",
+          message: "Worker is not authorized.",
+        });
+      }
     }
 
-    // If user not found
-    if (!user) {
-      return res.status(401).json({
-        status: 'error',
-        message: 'User is not authorized.'
+    // =================================================
+    // ADMIN AUTHENTICATION
+    // =================================================
+
+    else if (decoded.role === "admin") {
+      user = await Admin.findById(decoded.id);
+
+      if (
+        !user ||
+        (user.status && user.status !== "active") ||
+        user.isBlocked === true ||
+        user.isActive === false
+      ) {
+        return res.status(401).json({
+          status: "error",
+          message: "Admin is not authorized.",
+        });
+      }
+    }
+
+    // =================================================
+    // CUSTOMER / USER AUTHENTICATION
+    // =================================================
+
+    else if (
+      decoded.role === "customer" ||
+      decoded.role === "user"
+    ) {
+      user = await User.findById(decoded.id);
+
+      if (
+        !user ||
+        user.status !== "active" ||
+        user.isBlocked === true ||
+        user.isActive === false
+      ) {
+        return res.status(401).json({
+          status: "error",
+          message: "User is not authorized.",
+        });
+      }
+    }
+
+    // =================================================
+    // INVALID ROLE
+    // =================================================
+
+    else {
+      return res.status(403).json({
+        status: "error",
+        message: "Invalid user role.",
       });
     }
 
-    // Status check
-    if (decoded.role === 'worker') {
-      if (['blocked', 'rejected'].includes(user.status)) {
-        return res.status(401).json({
-          status: 'error',
-          message: 'User is not authorized.'
-        });
-      }
-    } else {
-      // For admin and normal users
-      if (user.status !== 'active') {
-        return res.status(401).json({
-          status: 'error',
-          message: 'User is not authorized.'
-        });
-      }
-    }
+    // =================================================
+    // ATTACH USER TO REQUEST
+    // =================================================
 
-    // Attach user to request
     req.user = user;
-    next();
+
+    req.auth = {
+      id: user._id.toString(),
+      userId: user._id.toString(),
+      role: decoded.role,
+    };
+
+    return next();
+
   } catch (error) {
-    console.log('Auth Error →', error.message);
+    console.error("Auth Error:", error.message);
+
     return res.status(401).json({
-      status: 'error',
-      message: 'Invalid or expired token.'
+      status: "error",
+      message:
+        error.name === "TokenExpiredError"
+          ? "Authentication token expired."
+          : "Invalid or expired token.",
     });
   }
 }
 
-/**
- * Middleware: authorizeRoles
- * Purpose: Restrict access based on user roles
- */
+// =====================================================
+// ROLE AUTHORIZATION MIDDLEWARE
+// =====================================================
+
 function authorizeRoles(...roles) {
   return (req, res, next) => {
-    if (!req.user || !roles.includes(req.user.role)) {
-      return res.status(403).json({
-        status: 'error',
-        message: 'Access denied.'
+    if (!req.user) {
+      return res.status(401).json({
+        status: "error",
+        message: "Authentication required.",
       });
     }
-    next();
+
+    const actualRole = req.user.role;
+
+    const allowedRoles = roles.flatMap((role) => {
+      if (role === "user" || role === "customer") {
+        return ["user", "customer"];
+      }
+
+      return [role];
+    });
+
+    if (!allowedRoles.includes(actualRole)) {
+      return res.status(403).json({
+        status: "error",
+        message: "Access denied.",
+      });
+    }
+
+    return next();
   };
 }
 
-module.exports = { protect, authorizeRoles };
+// =====================================================
+// EXPORTS
+// =====================================================
 
-
-
+module.exports = {
+  protect,
+  authorizeRoles,
+};
