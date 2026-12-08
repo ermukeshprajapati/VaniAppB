@@ -1,186 +1,294 @@
-const mongoose = require("mongoose");
-const Worker = require("../models/Worker");
-const Booking = require("../models/Booking");
-const BookingRequest = require("../models/BookingRequest");
-const Service = require("../models/Service");
+// const mongoose = require("mongoose");
+// const Worker = require("../models/Worker");
+// const Booking = require("../models/Booking");
+// const BookingRequest = require("../models/BookingRequest");
+// const Service = require("../models/Service");
 
-const MAX_DISTANCE_METERS = 5000; // 5 KM
+// const MAX_DISTANCE_METERS = 5000; // 5 KM
 
-// =====================================================
-// FIND NEARBY WORKERS
-// =====================================================
+// // =====================================================
+// // FIND NEARBY WORKERS
+// // =====================================================
 
-async function findNearbyWorkers(bookingLocation, serviceId) {
-  if (
-    !bookingLocation ||
-    !bookingLocation.coordinates ||
-    bookingLocation.coordinates.length !== 2
-  ) {
-    throw new Error("Invalid booking location");
-  }
+// async function findNearbyWorkers(bookingLocation, serviceId) {
+//   if (
+//     !bookingLocation ||
+//     !bookingLocation.coordinates ||
+//     bookingLocation.coordinates.length !== 2
+//   ) {
+//     throw new Error("Invalid booking location");
+//   }
 
-  const [longitude, latitude] = bookingLocation.coordinates;
+//   const [longitude, latitude] = bookingLocation.coordinates;
 
-  const nearbyWorkers = await Worker.find({
-    location: {
-      $near: {
-        $geometry: {
-          type: "Point",
-          coordinates: [longitude, latitude],
-        },
-        $maxDistance: MAX_DISTANCE_METERS,
-      },
-    },
-    status: "approved",
-    availabilityStatus: "ON",
-    serviceCategory: { $in: [serviceId] },
-  })
-    .populate("serviceCategory")
-    .lean();
+//   const nearbyWorkers = await Worker.find({
+//     location: {
+//       $near: {
+//         $geometry: {
+//           type: "Point",
+//           coordinates: [longitude, latitude],
+//         },
+//         $maxDistance: MAX_DISTANCE_METERS,
+//       },
+//     },
+//     status: "approved",
+//     availabilityStatus: "ON",
+//     serviceCategory: { $in: [serviceId] },
+//   })
+//     .populate("serviceCategory")
+//     .lean();
 
-  return nearbyWorkers.map((worker) => ({
-    ...worker,
-    distance: calculateDistance(
-      latitude,
-      longitude,
-      worker.location.coordinates[1],
-      worker.location.coordinates[0]
-    ),
-  }));
-}
+//   return nearbyWorkers.map((worker) => ({
+//     ...worker,
+//     distance: calculateDistance(
+//       latitude,
+//       longitude,
+//       worker.location.coordinates[1],
+//       worker.location.coordinates[0]
+//     ),
+//   }));
+// }
 
-// =====================================================
-// DISTANCE CALCULATION
-// =====================================================
+// // =====================================================
+// // DISTANCE CALCULATION
+// // =====================================================
 
-function calculateDistance(lat1, lon1, lat2, lon2) {
-  const R = 6371e3;
+// function calculateDistance(lat1, lon1, lat2, lon2) {
+//   const R = 6371e3;
 
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
+//   const φ1 = (lat1 * Math.PI) / 180;
+//   const φ2 = (lat2 * Math.PI) / 180;
 
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+//   const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+//   const Δλ = ((lon2 - lon1) * Math.PI) / 180;
 
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) *
-      Math.cos(φ2) *
-      Math.sin(Δλ / 2) *
-      Math.sin(Δλ / 2);
+//   const a =
+//     Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+//     Math.cos(φ1) *
+//       Math.cos(φ2) *
+//       Math.sin(Δλ / 2) *
+//       Math.sin(Δλ / 2);
 
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+//   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
-  return R * c;
-}
+//   return R * c;
+// }
 
-// =====================================================
-// SEND BOOKING REQUESTS
-// =====================================================
+// // =====================================================
+// // SEND BOOKING REQUESTS
+// // =====================================================
 
-async function sendBookingRequests(bookingId, workers) {
-  const booking = await Booking.findById(bookingId);
+// async function sendBookingRequests(bookingId, workers) {
+//   const booking = await Booking.findById(bookingId);
 
-  if (!booking) {
-    throw new Error("Booking not found");
-  }
+//   if (!booking) {
+//     throw new Error("Booking not found");
+//   }
 
-  let serviceId = booking.serviceDetails?.serviceId;
+//   let serviceId = booking.serviceDetails?.serviceId;
 
-  if (!serviceId && booking.products?.length > 0) {
-    serviceId = booking.products[0].productId;
-  }
+//   if (!serviceId && booking.products?.length > 0) {
+//     serviceId = booking.products[0].productId;
+//   }
 
-  if (!serviceId) {
-    console.warn(
-      `Booking ${booking.bookingId}: No valid serviceId – cannot create requests`
-    );
+//   if (!serviceId) {
+//     console.warn(
+//       `Booking ${booking.bookingId}: No valid serviceId – cannot create requests`
+//     );
 
-    return [];
-  }
+//     return [];
+//   }
 
-  const requests = await Promise.all(
-    workers.map(async (worker) => {
-      const existingRequest = await BookingRequest.findOne({
-        bookingId,
-        workerId: worker._id,
-      });
+//   const requests = await Promise.all(
+//     workers.map(async (worker) => {
+//       const existingRequest = await BookingRequest.findOne({
+//         bookingId,
+//         workerId: worker._id,
+//       });
 
-      if (existingRequest) {
-        return null;
-      }
+//       if (existingRequest) {
+//         return null;
+//       }
 
-      return await BookingRequest.create({
-        bookingId,
-        workerId: worker._id,
-        userId: booking.userId,
-        serviceId,
+//       return await BookingRequest.create({
+//         bookingId,
+//         workerId: worker._id,
+//         userId: booking.userId,
+//         serviceId,
 
-        distance: worker.distance,
+//         distance: worker.distance,
 
-        status: "SENT",
-        sentAt: new Date(),
+//         status: "SENT",
+//         sentAt: new Date(),
 
-        // Customer details
-        customerName: "",
-        customerPhone: "",
-        customerEmail: "",
+//         // Customer details
+//         customerName: "",
+//         customerPhone: "",
+//         customerEmail: "",
 
-        customerAddress: {
-          houseNo: booking.address?.houseNo || "",
-          landmark: booking.address?.landmark || "",
-          city: booking.address?.city || "",
-          state: booking.address?.state || "",
-          pincode: booking.address?.pincode || "",
-          fullAddress: [
-            booking.address?.houseNo,
-            booking.address?.landmark,
-            booking.address?.city,
-            booking.address?.state,
-            booking.address?.pincode,
-          ]
-            .filter(Boolean)
-            .join(", "),
-        },
-      });
-    })
-  );
+//         customerAddress: {
+//           houseNo: booking.address?.houseNo || "",
+//           landmark: booking.address?.landmark || "",
+//           city: booking.address?.city || "",
+//           state: booking.address?.state || "",
+//           pincode: booking.address?.pincode || "",
+//           fullAddress: [
+//             booking.address?.houseNo,
+//             booking.address?.landmark,
+//             booking.address?.city,
+//             booking.address?.state,
+//             booking.address?.pincode,
+//           ]
+//             .filter(Boolean)
+//             .join(", "),
+//         },
+//       });
+//     })
+//   );
 
-  return requests.filter((req) => req !== null);
-}
+//   return requests.filter((req) => req !== null);
+// }
 
-// =====================================================
-// GET WORKER REQUESTS
-// =====================================================
+// // =====================================================
+// // GET WORKER REQUESTS
+// // =====================================================
 
-async function getWorkerRequests(workerId) {
-  return await BookingRequest.find({
-    workerId:
-      typeof workerId === "string"
-        ? new mongoose.Types.ObjectId(workerId)
-        : workerId,
+// async function getWorkerRequests(workerId) {
+//   return await BookingRequest.find({
+//     workerId:
+//       typeof workerId === "string"
+//         ? new mongoose.Types.ObjectId(workerId)
+//         : workerId,
 
-    status: {
-      $in: ["PENDING", "SENT"],
-    },
-  })
-    .populate("bookingId")
-    .populate("userId")
-    .populate("serviceId")
-    .sort({
-      createdAt: -1,
-    });
-}
+//     status: {
+//       $in: ["PENDING", "SENT"],
+//     },
+//   })
+//     .populate("bookingId")
+//     .populate("userId")
+//     .populate("serviceId")
+//     .sort({
+//       createdAt: -1,
+//     });
+// }
 
-// =====================================================
-// ACCEPT BOOKING REQUEST
-// =====================================================
+// // =====================================================
+// // ACCEPT BOOKING REQUEST
+// // =====================================================
 
+// // async function acceptBookingRequest(requestId, workerId) {
+// //   const session = await BookingRequest.startSession();
+
+// //   session.startTransaction();
+
+// //   try {
+// //     const request = await BookingRequest.findOne({
+// //       _id: requestId,
+// //       workerId,
+// //     }).session(session);
+
+// //     if (!request) {
+// //       throw new Error("Request not found");
+// //     }
+
+// //     if (
+// //       request.status !== "SENT" &&
+// //       request.status !== "PENDING"
+// //     ) {
+// //       throw new Error("Request already processed");
+// //     }
+
+// //     const booking = await Booking.findById(
+// //       request.bookingId
+// //     ).session(session);
+
+// //     if (!booking) {
+// //       throw new Error("Booking not found");
+// //     }
+
+// //     if (
+// //       booking.workerId &&
+// //       booking.workerId.toString() !== workerId.toString()
+// //     ) {
+// //       throw new Error(
+// //         "Booking already assigned to another worker"
+// //       );
+// //     }
+
+// //     // Already assigned to same worker
+// //     if (
+// //       booking.workerId &&
+// //       booking.workerId.toString() === workerId.toString()
+// //     ) {
+// //       await session.commitTransaction();
+// //       session.endSession();
+
+// //       return {
+// //         booking,
+// //         request,
+// //       };
+// //     }
+
+// //     // Assign worker
+// //     booking.workerId = workerId;
+// //     booking.bookingStatus = "accepted";
+
+// //     await booking.save({
+// //       session,
+// //     });
+
+// //     // Update request
+// //     request.status = "ACCEPTED";
+// //     request.acceptedAt = new Date();
+
+// //     await request.save({
+// //       session,
+// //     });
+
+// //     // Expire other workers' requests
+// //     await BookingRequest.updateMany(
+// //       {
+// //         bookingId: request.bookingId,
+
+// //         workerId: {
+// //           $ne: workerId,
+// //         },
+
+// //         status: {
+// //           $in: ["PENDING", "SENT"],
+// //         },
+// //       },
+// //       {
+// //         status: "EXPIRED",
+// //         expiredAt: new Date(),
+// //       },
+// //       {
+// //         session,
+// //       }
+// //     );
+
+// //     await session.commitTransaction();
+// //     session.endSession();
+
+// //     return {
+// //       booking,
+// //       request,
+// //     };
+// //   } catch (error) {
+// //     await session.abortTransaction();
+// //     session.endSession();
+
+// //     throw error;
+// //   }
+// // }
+
+
+// // =====================================================
+// // ACCEPT BOOKING REQUEST
+// // =====================================================
 // async function acceptBookingRequest(requestId, workerId) {
 //   const session = await BookingRequest.startSession();
-
 //   session.startTransaction();
-
 //   try {
 //     const request = await BookingRequest.findOne({
 //       _id: requestId,
@@ -206,6 +314,7 @@ async function getWorkerRequests(workerId) {
 //       throw new Error("Booking not found");
 //     }
 
+//     // Agar pehle se kisi aur worker ne accept kar liya hai
 //     if (
 //       booking.workerId &&
 //       booking.workerId.toString() !== workerId.toString()
@@ -222,45 +331,55 @@ async function getWorkerRequests(workerId) {
 //     ) {
 //       await session.commitTransaction();
 //       session.endSession();
-
 //       return {
 //         booking,
 //         request,
 //       };
 //     }
 
+//     // Extra safety: check if any other request is already ACCEPTED
+//     const alreadyAccepted = await BookingRequest.findOne({
+//       bookingId: request.bookingId,
+//       status: "ACCEPTED",
+//     }).session(session);
+
+//     if (alreadyAccepted) {
+//       throw new Error(
+//         "This booking has already been accepted by another worker"
+//       );
+//     }
+
 //     // Assign worker
 //     booking.workerId = workerId;
 //     booking.bookingStatus = "accepted";
-
 //     await booking.save({
 //       session,
 //     });
 
-//     // Update request
+//     // Update current request
 //     request.status = "ACCEPTED";
 //     request.acceptedAt = new Date();
-
 //     await request.save({
 //       session,
 //     });
 
-//     // Expire other workers' requests
+//     // Expire / Cancel all other workers' requests
 //     await BookingRequest.updateMany(
 //       {
 //         bookingId: request.bookingId,
-
 //         workerId: {
 //           $ne: workerId,
 //         },
-
 //         status: {
 //           $in: ["PENDING", "SENT"],
 //         },
 //       },
 //       {
-//         status: "EXPIRED",
-//         expiredAt: new Date(),
+//         $set: {
+//           status: "EXPIRED",
+//           expiredAt: new Date(),
+//           cancelReason: "Accepted by another worker",
+//         },
 //       },
 //       {
 //         session,
@@ -277,147 +396,978 @@ async function getWorkerRequests(workerId) {
 //   } catch (error) {
 //     await session.abortTransaction();
 //     session.endSession();
-
 //     throw error;
 //   }
 // }
+// // =====================================================
+// // REJECT BOOKING REQUEST
+// // =====================================================
 
+// async function rejectBookingRequest(requestId, workerId) {
+//   const request = await BookingRequest.findOne({
+//     _id: requestId,
+//     workerId,
+//   });
+
+//   if (!request) {
+//     throw new Error("Request not found");
+//   }
+
+//   if (
+//     request.status !== "SENT" &&
+//     request.status !== "PENDING"
+//   ) {
+//     throw new Error("Request already processed");
+//   }
+
+//   request.status = "REJECTED";
+//   request.rejectedAt = new Date();
+
+//   await request.save();
+
+//   const booking = await Booking.findById(
+//     request.bookingId
+//   );
+
+//   if (booking && !booking.workerId) {
+//     const pendingRequests =
+//       await BookingRequest.countDocuments({
+//         bookingId: request.bookingId,
+
+//         status: {
+//           $in: ["PENDING", "SENT"],
+//         },
+//       });
+
+//     if (pendingRequests === 0) {
+//       booking.bookingStatus = "SEARCHING_WORKER";
+
+//       await booking.save();
+
+//       console.log(
+//         `Booking ${booking.bookingId}: All workers rejected, status set to SEARCHING_WORKER`
+//       );
+//     }
+//   }
+
+//   return request;
+// }
+
+// // =====================================================
+// // GET ASSIGNED BOOKING
+// // =====================================================
+
+// async function getAssignedBooking(workerId) {
+//   const booking = await Booking.findOne({
+//     workerId,
+
+//     bookingStatus: {
+//       $in: ["accepted", "started"],
+//     },
+//   })
+//     .populate("userId")
+//     .populate("products.productId")
+//     .lean();
+
+//   if (!booking) {
+//     return null;
+//   }
+
+//   const user = await require("../models/User")
+//     .findById(booking.userId)
+//     .lean();
+
+//   return {
+//     ...booking,
+
+//     customer: {
+//       name: user?.name || "",
+//       phone: user?.phone || "",
+//     },
+//   };
+// }
+
+// // =====================================================
+// // UPDATE WORKER COUNTERS
+// //
+// // IMPORTANT:
+// // totalJobs = all bookings assigned to worker
+// // completedJobs = all completed bookings of worker
+// //
+// // Atomic update is used so duplicate requests do not
+// // accidentally increment counters multiple times.
+// // =====================================================
+
+// async function syncWorkerJobCounters(workerId) {
+//   const workerObjectId =
+//     typeof workerId === "string"
+//       ? new mongoose.Types.ObjectId(workerId)
+//       : workerId;
+
+//   if (!workerObjectId) {
+//     throw new Error("Worker ID is required");
+//   }
+
+//   const [totalJobs, completedJobs] =
+//     await Promise.all([
+//       Booking.countDocuments({
+//         workerId: workerObjectId,
+//       }),
+
+//       Booking.countDocuments({
+//         workerId: workerObjectId,
+//         bookingStatus: "completed",
+//       }),
+//     ]);
+
+//   const worker = await Worker.findByIdAndUpdate(
+//     workerObjectId,
+//     {
+//       $set: {
+//         totalJobs: totalJobs,
+//         completedJobs: completedJobs,
+//       },
+//     },
+//     {
+//       new: true,
+//       runValidators: true,
+//     }
+//   );
+
+//   if (!worker) {
+//     throw new Error("Worker not found");
+//   }
+
+//   console.log(
+//     `WORKER COUNTERS UPDATED | worker=${workerObjectId} | totalJobs=${totalJobs} | completedJobs=${completedJobs}`
+//   );
+
+//   return worker;
+// }
+
+// // =====================================================
+// // UPDATE BOOKING STATUS
+// // =====================================================
+
+// async function updateBookingStatus(
+//   bookingId,
+//   workerId,
+//   status
+// ) {
+//   const booking = await Booking.findOne({
+//     _id: bookingId,
+//     workerId,
+//   });
+
+//   if (!booking) {
+//     throw new Error(
+//       "Booking not found or not assigned to this worker"
+//     );
+//   }
+
+//   const normalizedStatus = String(status || "")
+//     .trim()
+//     .toLowerCase();
+
+//   const validStatuses = [
+//     "accepted",
+//     "started",
+//     "completed",
+//     "cancelled",
+//   ];
+
+//   if (!validStatuses.includes(normalizedStatus)) {
+//     throw new Error("Invalid status");
+//   }
+
+//   // =====================================================
+//   // PREVIOUS STATUS
+//   // =====================================================
+
+//   const previousStatus = booking.bookingStatus;
+
+//   // =====================================================
+//   // PREVENT DUPLICATE COMPLETION
+//   // =====================================================
+
+//   if (
+//     normalizedStatus === "completed" &&
+//     previousStatus === "completed"
+//   ) {
+//     // Even if old data counters are wrong,
+//     // synchronize them safely.
+//     await syncWorkerJobCounters(workerId);
+
+//     return booking;
+//   }
+
+//   // =====================================================
+//   // COMPLETED WORK
+//   // =====================================================
+
+//   if (normalizedStatus === "completed") {
+//     if (
+//       previousStatus !== "accepted" &&
+//       previousStatus !== "started"
+//     ) {
+//       throw new Error(
+//         "Only accepted or started bookings can be completed."
+//       );
+//     }
+
+//     // Change booking status
+//     booking.bookingStatus = "completed";
+
+//     await booking.save();
+
+//     // ===================================================
+//     // IMPORTANT:
+//     // Save completedJobs + totalJobs in Worker DB
+//     // ===================================================
+
+//     await syncWorkerJobCounters(workerId);
+
+//     console.log(
+//       `Booking ${booking.bookingId}: WORK COMPLETED by worker ${workerId}`
+//     );
+
+//     return booking;
+//   }
+
+//   // =====================================================
+//   // NORMAL STATUS UPDATE
+//   // =====================================================
+
+//   booking.bookingStatus = normalizedStatus;
+
+//   await booking.save();
+
+//   // =====================================================
+//   // SYNC COUNTERS AFTER NORMAL STATUS
+//   // =====================================================
+
+//   await syncWorkerJobCounters(workerId);
+
+//   // =====================================================
+//   // CANCELLED BOOKING
+//   // =====================================================
+
+//   if (normalizedStatus === "cancelled") {
+//     booking.workerId = null;
+//     booking.bookingStatus = "SEARCHING_WORKER";
+
+//     await booking.save();
+
+//     // Worker counters must be recalculated because
+//     // cancelled booking is no longer assigned to worker.
+//     await syncWorkerJobCounters(workerId);
+
+//     try {
+//       const serviceId =
+//         booking.serviceDetails?.serviceId ||
+//         booking.products?.[0]?.productId;
+
+//       if (
+//         serviceId &&
+//         booking.location &&
+//         booking.location.coordinates
+//       ) {
+//         const nearbyWorkers = await findNearbyWorkers(
+//           booking.location,
+//           serviceId
+//         );
+
+//         if (nearbyWorkers.length > 0) {
+//           await sendBookingRequests(
+//             booking._id,
+//             nearbyWorkers
+//           );
+
+//           console.log(
+//             `Booking ${booking.bookingId}: Re-sent requests to ${nearbyWorkers.length} nearby workers after cancellation`
+//           );
+//         }
+//       }
+//     } catch (error) {
+//       console.error(
+//         `Error in re-sending worker requests for cancelled booking ${booking.bookingId}:`,
+//         error.message
+//       );
+//     }
+//   }
+
+//   return booking;
+// }
+
+// // =====================================================
+// // GET WORKER JOB STATISTICS
+// // =====================================================
+
+// async function getWorkerJobStats(workerId) {
+//   const workerObjectId =
+//     typeof workerId === "string"
+//       ? new mongoose.Types.ObjectId(workerId)
+//       : workerId;
+
+//   const [
+//     totalJobs,
+//     completedJobs,
+//     activeJobs,
+//     paidCompletedJobs,
+//     pendingPaymentJobs,
+//   ] = await Promise.all([
+//     Booking.countDocuments({
+//       workerId: workerObjectId,
+//     }),
+
+//     Booking.countDocuments({
+//       workerId: workerObjectId,
+//       bookingStatus: "completed",
+//     }),
+
+//     Booking.countDocuments({
+//       workerId: workerObjectId,
+
+//       bookingStatus: {
+//         $in: ["accepted", "started"],
+//       },
+//     }),
+
+//     Booking.countDocuments({
+//       workerId: workerObjectId,
+//       bookingStatus: "completed",
+//       paymentStatus: "paid",
+//     }),
+
+//     Booking.countDocuments({
+//       workerId: workerObjectId,
+//       bookingStatus: "completed",
+//       paymentStatus: "pending",
+//     }),
+//   ]);
+
+//   // =====================================================
+//   // IMPORTANT:
+//   // Also keep Worker document synchronized.
+//   // =====================================================
+
+//   await Worker.findByIdAndUpdate(
+//     workerObjectId,
+//     {
+//       $set: {
+//         totalJobs,
+//         completedJobs,
+//       },
+//     },
+//     {
+//       new: false,
+//     }
+//   );
+
+//   return {
+//     totalJobs,
+//     completedJobs,
+//     activeJobs,
+//     paidCompletedJobs,
+//     pendingPaymentJobs,
+//   };
+// }
+
+// // =====================================================
+// // GET ALL WORKER COMPLETED JOBS
+// // =====================================================
+
+// async function getWorkerCompletedJobs(workerId) {
+//   const workerObjectId =
+//     typeof workerId === "string"
+//       ? new mongoose.Types.ObjectId(workerId)
+//       : workerId;
+
+//   const jobs = await Booking.find({
+//     workerId: workerObjectId,
+//     bookingStatus: "completed",
+//   })
+//     .populate("userId")
+//     .populate("products.productId")
+//     .sort({
+//       updatedAt: -1,
+//     })
+//     .lean();
+
+//   return jobs;
+// }
+
+// // =====================================================
+// // SYNC ALL WORKER JOB COUNTERS
+// //
+// // This is useful for old/existing workers whose
+// // Worker.totalJobs / completedJobs are still 0.
+// // =====================================================
+
+// async function syncAllWorkerJobCounters() {
+//   const workers = await Worker.find({
+//     role: "worker",
+//   }).select("_id");
+
+//   let updated = 0;
+
+//   for (const worker of workers) {
+//     await syncWorkerJobCounters(worker._id);
+//     updated++;
+//   }
+
+//   console.log(
+//     `ALL WORKER COUNTERS SYNCHRONIZED: ${updated}`
+//   );
+
+//   return {
+//     updatedWorkers: updated,
+//   };
+// }
+
+// // =====================================================
+// // GET WORKER LOCATION
+// // =====================================================
+
+// async function getWorkerLocation(workerId) {
+//   const worker = await Worker.findById(workerId);
+
+//   if (!worker) {
+//     throw new Error("Worker not found");
+//   }
+
+//   return worker.location;
+// }
+
+// // =====================================================
+// // UPDATE WORKER LOCATION
+// // =====================================================
+
+// // =====================================================
+// // GET WORKER REQUEST HISTORY (Accepted Requests)
+// // =====================================================
+// async function getWorkerRequestHistory(workerId) {
+//   const workerObjectId =
+//     typeof workerId === "string"
+//       ? new mongoose.Types.ObjectId(workerId)
+//       : workerId;
+
+//   const history = await Booking.find({
+//     workerId: workerObjectId,
+//     bookingStatus: { $in: ["accepted", "started", "completed"] },
+//   })
+//     .populate("userId", "name phone email")
+//     .sort({ updatedAt: -1 })
+//     .lean();
+
+//   // Clean response for frontend
+//   return history.map((item) => {
+//     const user = item.userId || {};
+//     const address = item.address || {};
+
+//     return {
+//       _id: item._id,
+//       customerName: user.name || item.customerName || "Customer",
+//       customerPhone: user.phone || item.customerPhone || "N/A",
+//       customerEmail: user.email || item.customerEmail || "N/A",
+//       fullAddress:
+//         address.fullAddress ||
+//         [
+//           address.houseNo,
+//           address.landmark,
+//           address.city,
+//           address.state,
+//           address.pincode,
+//         ]
+//           .filter(Boolean)
+//           .join(", ") ||
+//         "N/A",
+//       serviceName:
+//         item.serviceDetails?.serviceName ||
+//         item.serviceName ||
+//         "Service",
+//       totalAmount: item.totalAmount || 0,
+//       acceptedAt: item.updatedAt || item.createdAt,
+//       bookingStatus: item.bookingStatus,
+//     };
+//   });
+// }
+
+
+
+// async function updateWorkerLocation(
+//   workerId,
+//   latitude,
+//   longitude
+// ) {
+//   const worker = await Worker.findById(workerId);
+
+//   if (!worker) {
+//     throw new Error("Worker not found");
+//   }
+
+//   worker.location = {
+//     type: "Point",
+//     coordinates: [
+//       Number(longitude),
+//       Number(latitude),
+//     ],
+//   };
+
+//   await worker.save();
+
+//   return worker;
+// }
+
+// // =====================================================
+// // EXPORTS
+// // =====================================================
+
+// module.exports = {
+//   findNearbyWorkers,
+//   sendBookingRequests,
+//   getWorkerRequests,
+//   acceptBookingRequest,
+//   rejectBookingRequest,
+//   getAssignedBooking,
+//   updateBookingStatus,
+//   getWorkerLocation,
+//   updateWorkerLocation,
+//   // JOB STATISTICS
+//   getWorkerJobStats,
+//   getWorkerCompletedJobs,
+//   // COUNTER SYNC
+//   syncWorkerJobCounters,
+//   syncAllWorkerJobCounters,
+
+//   // ★★★ YEH LINE ADD KARO ★★★
+//   getWorkerRequestHistory,
+// };
+
+
+
+const mongoose = require("mongoose");
+
+const Worker = require("../models/Worker");
+const Booking = require("../models/Booking");
+const BookingRequest = require("../models/BookingRequest");
+const Service = require("../models/Service");
+
+const MAX_DISTANCE_METERS = 5000;
+
+// =====================================================
+// COMMON HELPERS
+// =====================================================
+
+function toObjectId(id) {
+  if (id instanceof mongoose.Types.ObjectId) {
+    return id;
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new Error("Invalid ID");
+  }
+
+  return new mongoose.Types.ObjectId(id);
+}
+
+function validateCoordinates(coordinates) {
+  if (
+    !Array.isArray(coordinates) ||
+    coordinates.length !== 2
+  ) {
+    throw new Error(
+      "Location coordinates must be [longitude, latitude]."
+    );
+  }
+
+  const longitude = Number(coordinates[0]);
+  const latitude = Number(coordinates[1]);
+
+  if (
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(latitude) ||
+    longitude < -180 ||
+    longitude > 180 ||
+    latitude < -90 ||
+    latitude > 90
+  ) {
+    throw new Error("Invalid location coordinates.");
+  }
+
+  return [longitude, latitude];
+}
+
+function getBookingServiceId(booking) {
+  return (
+    booking.serviceDetails?.serviceId ||
+    booking.products?.[0]?.productId ||
+    null
+  );
+}
+
+// =====================================================
+// FIND NEARBY WORKERS
+// =====================================================
+
+async function findNearbyWorkers(bookingLocation, serviceId) {
+  if (!bookingLocation) {
+    throw new Error("Booking location is required.");
+  }
+
+  const [longitude, latitude] = validateCoordinates(
+    bookingLocation.coordinates
+  );
+
+  if (!serviceId) {
+    throw new Error("Service ID is required.");
+  }
+
+  const nearbyWorkers = await Worker.find({
+    location: {
+      $near: {
+        $geometry: {
+          type: "Point",
+          coordinates: [longitude, latitude],
+        },
+        $maxDistance: MAX_DISTANCE_METERS,
+      },
+    },
+
+    status: "approved",
+    availabilityStatus: "ON",
+    serviceCategory: {
+      $in: [serviceId],
+    },
+  })
+    .populate("serviceCategory")
+    .lean();
+
+  return nearbyWorkers.map((worker) => {
+    const workerCoordinates =
+      worker.location?.coordinates || [];
+
+    return {
+      ...worker,
+
+      distance: calculateDistance(
+        latitude,
+        longitude,
+        workerCoordinates[1],
+        workerCoordinates[0]
+      ),
+    };
+  });
+}
+
+// =====================================================
+// DISTANCE CALCULATION
+// =====================================================
+
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371e3;
+
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(deltaPhi / 2) ** 2 +
+    Math.cos(phi1) *
+      Math.cos(phi2) *
+      Math.sin(deltaLambda / 2) ** 2;
+
+  const c = 2 * Math.atan2(
+    Math.sqrt(a),
+    Math.sqrt(1 - a)
+  );
+
+  return R * c;
+}
+
+// =====================================================
+// SEND BOOKING REQUESTS
+// =====================================================
+
+async function sendBookingRequests(bookingId, workers) {
+  const booking = await Booking.findById(bookingId);
+
+  if (!booking) {
+    throw new Error("Booking not found.");
+  }
+
+  const serviceId = getBookingServiceId(booking);
+
+  if (!serviceId) {
+    console.warn(
+      `Booking ${booking.bookingId}: No valid serviceId.`
+    );
+
+    return [];
+  }
+
+  if (!Array.isArray(workers) || workers.length === 0) {
+    return [];
+  }
+
+  const requests = [];
+
+  for (const worker of workers) {
+    if (!worker?._id) {
+      continue;
+    }
+
+    // Do not send duplicate requests.
+    const existingRequest = await BookingRequest.findOne({
+      bookingId: booking._id,
+      workerId: worker._id,
+    });
+
+    if (existingRequest) {
+      continue;
+    }
+
+    try {
+      const request = await BookingRequest.create({
+        bookingId: booking._id,
+        workerId: worker._id,
+        userId: booking.userId,
+        serviceId,
+
+        distance: Number(worker.distance) || 0,
+
+        status: "SENT",
+        sentAt: new Date(),
+
+        customerName: "",
+        customerPhone: "",
+        customerEmail: "",
+
+        customerAddress: {
+          houseNo: booking.address?.houseNo || "",
+          landmark: booking.address?.landmark || "",
+          city: booking.address?.city || "",
+          state: booking.address?.state || "",
+          pincode: booking.address?.pincode || "",
+
+          fullAddress: [
+            booking.address?.houseNo,
+            booking.address?.landmark,
+            booking.address?.city,
+            booking.address?.state,
+            booking.address?.pincode,
+          ]
+            .filter(Boolean)
+            .join(", "),
+        },
+      });
+
+      requests.push(request);
+    } catch (error) {
+      // Ignore duplicate-key race; propagate other errors.
+      if (error.code === 11000) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  return requests;
+}
+
+// =====================================================
+// GET WORKER REQUESTS
+// =====================================================
+
+async function getWorkerRequests(workerId) {
+  const workerObjectId = toObjectId(workerId);
+
+  return await BookingRequest.find({
+    workerId: workerObjectId,
+
+    status: {
+      $in: ["PENDING", "SENT"],
+    },
+  })
+    .populate("bookingId")
+    .populate("userId")
+    .populate("serviceId")
+    .sort({
+      createdAt: -1,
+    });
+}
 
 // =====================================================
 // ACCEPT BOOKING REQUEST
 // =====================================================
+// Transaction + atomic booking assignment.
+// A booking can only be assigned to one Worker.
+// =====================================================
+
 async function acceptBookingRequest(requestId, workerId) {
-  const session = await BookingRequest.startSession();
-  session.startTransaction();
+  const requestObjectId = toObjectId(requestId);
+  const workerObjectId = toObjectId(workerId);
+
+  const session = await mongoose.startSession();
+
+  let result = null;
+
   try {
-    const request = await BookingRequest.findOne({
-      _id: requestId,
-      workerId,
-    }).session(session);
+    await session.withTransaction(async () => {
+      const request = await BookingRequest.findOne({
+        _id: requestObjectId,
+        workerId: workerObjectId,
+      }).session(session);
 
-    if (!request) {
-      throw new Error("Request not found");
-    }
+      if (!request) {
+        throw new Error("Request not found.");
+      }
 
-    if (
-      request.status !== "SENT" &&
-      request.status !== "PENDING"
-    ) {
-      throw new Error("Request already processed");
-    }
+      const booking = await Booking.findById(
+        request.bookingId
+      ).session(session);
 
-    const booking = await Booking.findById(
-      request.bookingId
-    ).session(session);
+      if (!booking) {
+        throw new Error("Booking not found.");
+      }
 
-    if (!booking) {
-      throw new Error("Booking not found");
-    }
+      // Already assigned to this Worker.
+      if (
+        booking.workerId &&
+        booking.workerId.toString() ===
+          workerObjectId.toString()
+      ) {
+        if (request.status === "ACCEPTED") {
+          result = {
+            booking,
+            request,
+          };
 
-    // Agar pehle se kisi aur worker ne accept kar liya hai
-    if (
-      booking.workerId &&
-      booking.workerId.toString() !== workerId.toString()
-    ) {
-      throw new Error(
-        "Booking already assigned to another worker"
+          return;
+        }
+      }
+
+      if (
+        request.status !== "SENT" &&
+        request.status !== "PENDING"
+      ) {
+        throw new Error("Request already processed.");
+      }
+
+      // Booking already assigned to another Worker.
+      if (booking.workerId) {
+        throw new Error(
+          "Booking already assigned to another worker."
+        );
+      }
+
+      if (
+        booking.bookingStatus === "completed" ||
+        booking.bookingStatus === "cancelled"
+      ) {
+        throw new Error(
+          "This booking can no longer be accepted."
+        );
+      }
+
+      // Atomic assignment: only one Worker can win.
+      const assignedBooking = await Booking.findOneAndUpdate(
+        {
+          _id: booking._id,
+
+          $or: [
+            { workerId: null },
+            { workerId: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            workerId: workerObjectId,
+            bookingStatus: "accepted",
+          },
+        },
+        {
+          new: true,
+          session,
+          runValidators: true,
+        }
       );
-    }
 
-    // Already assigned to same worker
-    if (
-      booking.workerId &&
-      booking.workerId.toString() === workerId.toString()
-    ) {
-      await session.commitTransaction();
-      session.endSession();
-      return {
-        booking,
+      if (!assignedBooking) {
+        throw new Error(
+          "This booking has already been assigned to another worker."
+        );
+      }
+
+      // Mark current request accepted.
+      request.status = "ACCEPTED";
+      request.acceptedAt = new Date();
+
+      await request.save({ session });
+
+      // Expire requests sent to other Workers.
+      await BookingRequest.updateMany(
+        {
+          bookingId: booking._id,
+
+          workerId: {
+            $ne: workerObjectId,
+          },
+
+          status: {
+            $in: ["PENDING", "SENT"],
+          },
+        },
+        {
+          $set: {
+            status: "EXPIRED",
+            expiredAt: new Date(),
+            cancelReason: "Accepted by another worker",
+          },
+        },
+        {
+          session,
+        }
+      );
+
+      result = {
+        booking: assignedBooking,
         request,
       };
-    }
-
-    // Extra safety: check if any other request is already ACCEPTED
-    const alreadyAccepted = await BookingRequest.findOne({
-      bookingId: request.bookingId,
-      status: "ACCEPTED",
-    }).session(session);
-
-    if (alreadyAccepted) {
-      throw new Error(
-        "This booking has already been accepted by another worker"
-      );
-    }
-
-    // Assign worker
-    booking.workerId = workerId;
-    booking.bookingStatus = "accepted";
-    await booking.save({
-      session,
     });
 
-    // Update current request
-    request.status = "ACCEPTED";
-    request.acceptedAt = new Date();
-    await request.save({
-      session,
-    });
+    if (!result) {
+      throw new Error("Booking acceptance failed.");
+    }
 
-    // Expire / Cancel all other workers' requests
-    await BookingRequest.updateMany(
-      {
-        bookingId: request.bookingId,
-        workerId: {
-          $ne: workerId,
-        },
-        status: {
-          $in: ["PENDING", "SENT"],
-        },
-      },
-      {
-        $set: {
-          status: "EXPIRED",
-          expiredAt: new Date(),
-          cancelReason: "Accepted by another worker",
-        },
-      },
-      {
-        session,
-      }
-    );
-
-    await session.commitTransaction();
-    session.endSession();
-
-    return {
-      booking,
-      request,
-    };
-  } catch (error) {
-    await session.abortTransaction();
-    session.endSession();
-    throw error;
+    return result;
+  } finally {
+    await session.endSession();
   }
 }
+
 // =====================================================
 // REJECT BOOKING REQUEST
 // =====================================================
 
 async function rejectBookingRequest(requestId, workerId) {
   const request = await BookingRequest.findOne({
-    _id: requestId,
-    workerId,
+    _id: toObjectId(requestId),
+    workerId: toObjectId(workerId),
   });
 
   if (!request) {
-    throw new Error("Request not found");
+    throw new Error("Request not found.");
   }
 
   if (
     request.status !== "SENT" &&
     request.status !== "PENDING"
   ) {
-    throw new Error("Request already processed");
+    throw new Error("Request already processed.");
   }
 
   request.status = "REJECTED";
@@ -445,7 +1395,7 @@ async function rejectBookingRequest(requestId, workerId) {
       await booking.save();
 
       console.log(
-        `Booking ${booking.bookingId}: All workers rejected, status set to SEARCHING_WORKER`
+        `Booking ${booking.bookingId}: All workers rejected.`
       );
     }
   }
@@ -458,14 +1408,19 @@ async function rejectBookingRequest(requestId, workerId) {
 // =====================================================
 
 async function getAssignedBooking(workerId) {
+  const workerObjectId = toObjectId(workerId);
+
   const booking = await Booking.findOne({
-    workerId,
+    workerId: workerObjectId,
 
     bookingStatus: {
       $in: ["accepted", "started"],
     },
   })
-    .populate("userId")
+    .populate({
+      path: "userId",
+      select: "name phone email",
+    })
     .populate("products.productId")
     .lean();
 
@@ -473,59 +1428,47 @@ async function getAssignedBooking(workerId) {
     return null;
   }
 
-  const user = await require("../models/User")
-    .findById(booking.userId)
-    .lean();
+  // userId is already populated above.
+  const user =
+    booking.userId && typeof booking.userId === "object"
+      ? booking.userId
+      : {};
 
   return {
     ...booking,
 
     customer: {
-      name: user?.name || "",
-      phone: user?.phone || "",
+      name: user.name || booking.customerName || "",
+      phone: user.phone || booking.customerPhone || "",
+      email: user.email || booking.customerEmail || "",
     },
   };
 }
 
 // =====================================================
-// UPDATE WORKER COUNTERS
-//
-// IMPORTANT:
-// totalJobs = all bookings assigned to worker
-// completedJobs = all completed bookings of worker
-//
-// Atomic update is used so duplicate requests do not
-// accidentally increment counters multiple times.
+// SYNC WORKER JOB COUNTERS
 // =====================================================
 
 async function syncWorkerJobCounters(workerId) {
-  const workerObjectId =
-    typeof workerId === "string"
-      ? new mongoose.Types.ObjectId(workerId)
-      : workerId;
+  const workerObjectId = toObjectId(workerId);
 
-  if (!workerObjectId) {
-    throw new Error("Worker ID is required");
-  }
+  const [totalJobs, completedJobs] = await Promise.all([
+    Booking.countDocuments({
+      workerId: workerObjectId,
+    }),
 
-  const [totalJobs, completedJobs] =
-    await Promise.all([
-      Booking.countDocuments({
-        workerId: workerObjectId,
-      }),
-
-      Booking.countDocuments({
-        workerId: workerObjectId,
-        bookingStatus: "completed",
-      }),
-    ]);
+    Booking.countDocuments({
+      workerId: workerObjectId,
+      bookingStatus: "completed",
+    }),
+  ]);
 
   const worker = await Worker.findByIdAndUpdate(
     workerObjectId,
     {
       $set: {
-        totalJobs: totalJobs,
-        completedJobs: completedJobs,
+        totalJobs,
+        completedJobs,
       },
     },
     {
@@ -535,7 +1478,7 @@ async function syncWorkerJobCounters(workerId) {
   );
 
   if (!worker) {
-    throw new Error("Worker not found");
+    throw new Error("Worker not found.");
   }
 
   console.log(
@@ -554,16 +1497,8 @@ async function updateBookingStatus(
   workerId,
   status
 ) {
-  const booking = await Booking.findOne({
-    _id: bookingId,
-    workerId,
-  });
-
-  if (!booking) {
-    throw new Error(
-      "Booking not found or not assigned to this worker"
-    );
-  }
+  const bookingObjectId = toObjectId(bookingId);
+  const workerObjectId = toObjectId(workerId);
 
   const normalizedStatus = String(status || "")
     .trim()
@@ -577,34 +1512,35 @@ async function updateBookingStatus(
   ];
 
   if (!validStatuses.includes(normalizedStatus)) {
-    throw new Error("Invalid status");
+    throw new Error("Invalid booking status.");
   }
 
-  // =====================================================
-  // PREVIOUS STATUS
-  // =====================================================
+  const booking = await Booking.findOne({
+    _id: bookingObjectId,
+    workerId: workerObjectId,
+  });
 
-  const previousStatus = booking.bookingStatus;
+  if (!booking) {
+    throw new Error(
+      "Booking not found or not assigned to this worker."
+    );
+  }
 
-  // =====================================================
-  // PREVENT DUPLICATE COMPLETION
-  // =====================================================
+  const previousStatus = String(
+    booking.bookingStatus || ""
+  ).toLowerCase();
 
+  // Prevent duplicate completion.
   if (
     normalizedStatus === "completed" &&
     previousStatus === "completed"
   ) {
-    // Even if old data counters are wrong,
-    // synchronize them safely.
-    await syncWorkerJobCounters(workerId);
+    await syncWorkerJobCounters(workerObjectId);
 
     return booking;
   }
 
-  // =====================================================
-  // COMPLETED WORK
-  // =====================================================
-
+  // Validate completion.
   if (normalizedStatus === "completed") {
     if (
       previousStatus !== "accepted" &&
@@ -614,22 +1550,84 @@ async function updateBookingStatus(
         "Only accepted or started bookings can be completed."
       );
     }
+  }
 
-    // Change booking status
+  // Validate starting.
+  if (normalizedStatus === "started") {
+    if (previousStatus !== "accepted") {
+      throw new Error(
+        "Only accepted bookings can be started."
+      );
+    }
+  }
+
+  // Validate cancellation.
+  if (
+    normalizedStatus === "cancelled" &&
+    !["accepted", "started"].includes(previousStatus)
+  ) {
+    throw new Error(
+      "Only accepted or started bookings can be cancelled."
+    );
+  }
+
+  // =====================================================
+  // COMPLETED BOOKING
+  // =====================================================
+
+  if (normalizedStatus === "completed") {
     booking.bookingStatus = "completed";
 
     await booking.save();
 
-    // ===================================================
-    // IMPORTANT:
-    // Save completedJobs + totalJobs in Worker DB
-    // ===================================================
-
-    await syncWorkerJobCounters(workerId);
+    await syncWorkerJobCounters(workerObjectId);
 
     console.log(
-      `Booking ${booking.bookingId}: WORK COMPLETED by worker ${workerId}`
+      `Booking ${booking.bookingId}: WORK COMPLETED by worker ${workerObjectId}`
     );
+
+    return booking;
+  }
+
+  // =====================================================
+  // CANCELLED BOOKING
+  // =====================================================
+
+  if (normalizedStatus === "cancelled") {
+    booking.workerId = null;
+    booking.bookingStatus = "SEARCHING_WORKER";
+
+    await booking.save();
+
+    await syncWorkerJobCounters(workerObjectId);
+
+    // Find replacement Workers.
+    try {
+      const serviceId = getBookingServiceId(booking);
+
+      if (serviceId && booking.location?.coordinates) {
+        const nearbyWorkers = await findNearbyWorkers(
+          booking.location,
+          serviceId
+        );
+
+        if (nearbyWorkers.length > 0) {
+          const requests = await sendBookingRequests(
+            booking._id,
+            nearbyWorkers
+          );
+
+          console.log(
+            `Booking ${booking.bookingId}: Sent ${requests.length} replacement requests.`
+          );
+        }
+      }
+    } catch (error) {
+      console.error(
+        `Error reassigning booking ${booking.bookingId}:`,
+        error.message
+      );
+    }
 
     return booking;
   }
@@ -642,59 +1640,7 @@ async function updateBookingStatus(
 
   await booking.save();
 
-  // =====================================================
-  // SYNC COUNTERS AFTER NORMAL STATUS
-  // =====================================================
-
-  await syncWorkerJobCounters(workerId);
-
-  // =====================================================
-  // CANCELLED BOOKING
-  // =====================================================
-
-  if (normalizedStatus === "cancelled") {
-    booking.workerId = null;
-    booking.bookingStatus = "SEARCHING_WORKER";
-
-    await booking.save();
-
-    // Worker counters must be recalculated because
-    // cancelled booking is no longer assigned to worker.
-    await syncWorkerJobCounters(workerId);
-
-    try {
-      const serviceId =
-        booking.serviceDetails?.serviceId ||
-        booking.products?.[0]?.productId;
-
-      if (
-        serviceId &&
-        booking.location &&
-        booking.location.coordinates
-      ) {
-        const nearbyWorkers = await findNearbyWorkers(
-          booking.location,
-          serviceId
-        );
-
-        if (nearbyWorkers.length > 0) {
-          await sendBookingRequests(
-            booking._id,
-            nearbyWorkers
-          );
-
-          console.log(
-            `Booking ${booking.bookingId}: Re-sent requests to ${nearbyWorkers.length} nearby workers after cancellation`
-          );
-        }
-      }
-    } catch (error) {
-      console.error(
-        `Error in re-sending worker requests for cancelled booking ${booking.bookingId}:`,
-        error.message
-      );
-    }
-  }
+  await syncWorkerJobCounters(workerObjectId);
 
   return booking;
 }
@@ -704,10 +1650,7 @@ async function updateBookingStatus(
 // =====================================================
 
 async function getWorkerJobStats(workerId) {
-  const workerObjectId =
-    typeof workerId === "string"
-      ? new mongoose.Types.ObjectId(workerId)
-      : workerId;
+  const workerObjectId = toObjectId(workerId);
 
   const [
     totalJobs,
@@ -746,11 +1689,6 @@ async function getWorkerJobStats(workerId) {
     }),
   ]);
 
-  // =====================================================
-  // IMPORTANT:
-  // Also keep Worker document synchronized.
-  // =====================================================
-
   await Worker.findByIdAndUpdate(
     workerObjectId,
     {
@@ -760,7 +1698,7 @@ async function getWorkerJobStats(workerId) {
       },
     },
     {
-      new: false,
+      runValidators: true,
     }
   );
 
@@ -774,34 +1712,29 @@ async function getWorkerJobStats(workerId) {
 }
 
 // =====================================================
-// GET ALL WORKER COMPLETED JOBS
+// GET WORKER COMPLETED JOBS
 // =====================================================
 
 async function getWorkerCompletedJobs(workerId) {
-  const workerObjectId =
-    typeof workerId === "string"
-      ? new mongoose.Types.ObjectId(workerId)
-      : workerId;
+  const workerObjectId = toObjectId(workerId);
 
-  const jobs = await Booking.find({
+  return await Booking.find({
     workerId: workerObjectId,
     bookingStatus: "completed",
   })
-    .populate("userId")
+    .populate({
+      path: "userId",
+      select: "name phone email",
+    })
     .populate("products.productId")
     .sort({
       updatedAt: -1,
     })
     .lean();
-
-  return jobs;
 }
 
 // =====================================================
 // SYNC ALL WORKER JOB COUNTERS
-//
-// This is useful for old/existing workers whose
-// Worker.totalJobs / completedJobs are still 0.
 // =====================================================
 
 async function syncAllWorkerJobCounters() {
@@ -830,46 +1763,66 @@ async function syncAllWorkerJobCounters() {
 // =====================================================
 
 async function getWorkerLocation(workerId) {
-  const worker = await Worker.findById(workerId);
+  const worker = await Worker.findById(
+    toObjectId(workerId)
+  );
 
   if (!worker) {
-    throw new Error("Worker not found");
+    throw new Error("Worker not found.");
   }
 
   return worker.location;
 }
 
 // =====================================================
-// UPDATE WORKER LOCATION
+// GET WORKER REQUEST HISTORY
 // =====================================================
 
-// =====================================================
-// GET WORKER REQUEST HISTORY (Accepted Requests)
-// =====================================================
 async function getWorkerRequestHistory(workerId) {
-  const workerObjectId =
-    typeof workerId === "string"
-      ? new mongoose.Types.ObjectId(workerId)
-      : workerId;
+  const workerObjectId = toObjectId(workerId);
 
   const history = await Booking.find({
     workerId: workerObjectId,
-    bookingStatus: { $in: ["accepted", "started", "completed"] },
+
+    bookingStatus: {
+      $in: ["accepted", "started", "completed"],
+    },
   })
-    .populate("userId", "name phone email")
-    .sort({ updatedAt: -1 })
+    .populate({
+      path: "userId",
+      select: "name phone email",
+    })
+    .sort({
+      updatedAt: -1,
+    })
     .lean();
 
-  // Clean response for frontend
   return history.map((item) => {
-    const user = item.userId || {};
+    const user =
+      item.userId && typeof item.userId === "object"
+        ? item.userId
+        : {};
+
     const address = item.address || {};
 
     return {
       _id: item._id,
-      customerName: user.name || item.customerName || "Customer",
-      customerPhone: user.phone || item.customerPhone || "N/A",
-      customerEmail: user.email || item.customerEmail || "N/A",
+
+      customerName:
+        user.name ||
+        item.customerName ||
+        "Customer",
+
+      customerPhone:
+        user.phone ||
+        item.customerPhone ||
+        "N/A",
+
+      customerEmail:
+        user.email ||
+        item.customerEmail ||
+        "N/A",
+
       fullAddress:
         address.fullAddress ||
         [
@@ -882,36 +1835,48 @@ async function getWorkerRequestHistory(workerId) {
           .filter(Boolean)
           .join(", ") ||
         "N/A",
+
       serviceName:
         item.serviceDetails?.serviceName ||
         item.serviceName ||
         "Service",
+
       totalAmount: item.totalAmount || 0,
-      acceptedAt: item.updatedAt || item.createdAt,
+
+      acceptedAt:
+        item.updatedAt ||
+        item.createdAt,
+
       bookingStatus: item.bookingStatus,
     };
   });
 }
 
-
+// =====================================================
+// UPDATE WORKER LOCATION
+// =====================================================
 
 async function updateWorkerLocation(
   workerId,
   latitude,
   longitude
 ) {
-  const worker = await Worker.findById(workerId);
+  const workerObjectId = toObjectId(workerId);
+
+  const coordinates = validateCoordinates([
+    longitude,
+    latitude,
+  ]);
+
+  const worker = await Worker.findById(workerObjectId);
 
   if (!worker) {
-    throw new Error("Worker not found");
+    throw new Error("Worker not found.");
   }
 
   worker.location = {
     type: "Point",
-    coordinates: [
-      Number(longitude),
-      Number(latitude),
-    ],
+    coordinates,
   };
 
   await worker.save();
@@ -933,13 +1898,18 @@ module.exports = {
   updateBookingStatus,
   getWorkerLocation,
   updateWorkerLocation,
+
   // JOB STATISTICS
   getWorkerJobStats,
   getWorkerCompletedJobs,
+
   // COUNTER SYNC
   syncWorkerJobCounters,
   syncAllWorkerJobCounters,
 
-  // ★★★ YEH LINE ADD KARO ★★★
+  // REQUEST HISTORY
   getWorkerRequestHistory,
 };
+
+
+
