@@ -100,7 +100,6 @@
 //   updateProfile,
 // };
 
-
 const authService = require("../services/authService");
 
 // =====================================================
@@ -155,7 +154,10 @@ async function verifyOTP(req, res, next) {
       });
     }
 
-    const result = await authService.verifyLoginOTP(phone, otp);
+    const result = await authService.verifyLoginOTP(
+      phone,
+      otp
+    );
 
     return res.status(200).json({
       status: "success",
@@ -179,7 +181,9 @@ async function verifyOTP(req, res, next) {
 
 async function refresh(req, res, next) {
   try {
-    const refreshToken = req.body?.refreshToken;
+    const refreshToken = String(
+      req.body?.refreshToken || ""
+    ).trim();
 
     if (!refreshToken) {
       return res.status(400).json({
@@ -188,12 +192,19 @@ async function refresh(req, res, next) {
       });
     }
 
-    const result = await authService.refreshAuth(refreshToken);
+    const result = await authService.refreshAuth(
+      refreshToken
+    );
 
     return res.status(200).json({
       status: "success",
       message: "Token refreshed successfully.",
-      data: result
+      data: {
+        token: result.token,
+        user: result.user,
+        role: result.role,
+        workerProfile: result.workerProfile || null
+      }
     });
   } catch (err) {
     next(err);
@@ -205,9 +216,23 @@ async function refresh(req, res, next) {
 // =====================================================
 
 function getAuthenticatedUserId(req) {
+  // Middleware provides the linked User ID for both
+  // User and Worker authentication.
+
+  if (req.auth?.userId) {
+    return req.auth.userId;
+  }
+
+  // Never use a Worker document ID as a User document ID.
+  if (
+    req.auth?.role === "worker" ||
+    req.user?.role === "worker"
+  ) {
+    return null;
+  }
+
   return (
-    req.auth?.userId ||
-    (req.auth?.role === "worker" ? null : req.user?._id) ||
+    req.user?._id ||
     req.user?.id ||
     null
   );
@@ -221,7 +246,10 @@ function getAuthenticatedUserId(req) {
 async function logout(req, res, next) {
   try {
     const userId = getAuthenticatedUserId(req);
-    const { refreshToken } = req.body || {};
+
+    const refreshToken = String(
+      req.body?.refreshToken || ""
+    ).trim();
 
     if (!userId) {
       return res.status(401).json({
@@ -230,11 +258,14 @@ async function logout(req, res, next) {
       });
     }
 
-    await authService.logout(userId, refreshToken);
+    const result = await authService.logout(
+      userId,
+      refreshToken
+    );
 
     return res.status(200).json({
       status: "success",
-      message: "Logged out successfully."
+      message: result.message || "Logged out successfully."
     });
   } catch (err) {
     next(err);
@@ -263,7 +294,8 @@ async function getMe(req, res, next) {
       status: "success",
       data: {
         user,
-        role: req.auth?.role || "user"
+        role: req.auth?.role || "user",
+        workerId: req.auth?.workerId || null
       }
     });
   } catch (err) {
@@ -316,6 +348,3 @@ module.exports = {
   getMe,
   updateProfile
 };
-
-
-
