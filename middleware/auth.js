@@ -451,9 +451,6 @@
 
 
 
-
-
-
 const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
@@ -511,15 +508,14 @@ async function protect(req, res, next) {
 
     const tokenRole = String(decoded.role).toLowerCase();
 
-    let account = null;
-
     // =================================================
     // ADMIN AUTHENTICATION
     // Existing Admin login remains unchanged.
+    // Legacy Admin tokens without tokenType are accepted.
     // =================================================
 
     if (tokenRole === "admin") {
-      account = await Admin.findById(decoded.id);
+      const account = await Admin.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -549,12 +545,30 @@ async function protect(req, res, next) {
     }
 
     // =================================================
+    // USER / WORKER ACCESS TOKEN VALIDATION
+    // Refresh tokens are never accepted here.
+    // =================================================
+
+    if (
+      tokenRole === "user" ||
+      tokenRole === "customer" ||
+      tokenRole === "worker"
+    ) {
+      if (decoded.tokenType !== "access") {
+        return res.status(401).json({
+          status: "error",
+          message: "Invalid access token. Please login again.",
+        });
+      }
+    }
+
+    // =================================================
     // WORKER AUTHENTICATION
-    // Only approved workers can access Worker routes.
+    // Only approved and linked workers can access routes.
     // =================================================
 
     if (tokenRole === "worker") {
-      account = await Worker.findById(decoded.id);
+      const account = await Worker.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -563,7 +577,9 @@ async function protect(req, res, next) {
         });
       }
 
-      const workerStatus = String(account.status || "").toLowerCase();
+      const workerStatus = String(
+        account.status || ""
+      ).toLowerCase();
 
       if (workerStatus === "blocked") {
         return res.status(403).json({
@@ -586,20 +602,16 @@ async function protect(req, res, next) {
         });
       }
 
-      // Verify linked User account.
-      const linkedUserId = decoded.userId || account.userId;
-
-      if (!linkedUserId) {
+      // Worker must be linked to a User account.
+      if (!account.userId || !decoded.userId) {
         return res.status(401).json({
           status: "error",
           message: "Worker account is not linked to a User account.",
         });
       }
 
-      // If both IDs exist, they must match.
+      // Token User ID and Worker linked User ID must match.
       if (
-        decoded.userId &&
-        account.userId &&
         String(decoded.userId) !== String(account.userId)
       ) {
         return res.status(401).json({
@@ -608,7 +620,7 @@ async function protect(req, res, next) {
         });
       }
 
-      const linkedUser = await User.findById(linkedUserId);
+      const linkedUser = await User.findById(account.userId);
 
       if (!linkedUser) {
         return res.status(401).json({
@@ -647,7 +659,7 @@ async function protect(req, res, next) {
     // =================================================
 
     if (tokenRole === "user" || tokenRole === "customer") {
-      account = await User.findById(decoded.id);
+      const account = await User.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -734,11 +746,13 @@ function authorizeRoles(...roles) {
       currentRole = "user";
     }
 
-    const allowedRoles = roles.map((role) =>
-      String(role).toLowerCase() === "customer"
+    const allowedRoles = roles.map((role) => {
+      const normalizedRole = String(role).toLowerCase();
+
+      return normalizedRole === "customer"
         ? "user"
-        : String(role).toLowerCase()
-    );
+        : normalizedRole;
+    });
 
     if (!allowedRoles.includes(currentRole)) {
       return res.status(403).json({
