@@ -162,142 +162,13 @@
 
 
 
-// const express = require('express');
-// const { body } = require('express-validator');
+const express = require('express');
+const { body } = require('express-validator');
 
-// const authController = require('../controllers/authController');
-// const { protect } = require('../middleware/auth');
-
-// const router = express.Router();
-
-// // =====================================================
-// // SEND OTP
-// // POST /api/auth/send-otp
-// // =====================================================
-
-// router.post(
-//   '/send-otp',
-//   [
-//     body('phone')
-//       .trim()
-//       .notEmpty()
-//       .withMessage('Mobile number is required')
-//       .matches(/^(?:\+91)?[6-9]\d{9}$/)
-//       .withMessage('Please enter a valid Indian mobile number')
-//   ],
-//   authController.sendOTP
-// );
-
-// // =====================================================
-// // VERIFY OTP
-// // POST /api/auth/verify-otp
-// // =====================================================
-
-// router.post(
-//   '/verify-otp',
-//   [
-//     body('phone')
-//       .trim()
-//       .notEmpty()
-//       .withMessage('Mobile number is required')
-//       .matches(/^(?:\+91)?[6-9]\d{9}$/)
-//       .withMessage('Please enter a valid Indian mobile number'),
-
-//     body('otp')
-//       .trim()
-//       .notEmpty()
-//       .withMessage('OTP is required')
-//       .matches(/^\d{6}$/)
-//       .withMessage('OTP must be 6 digits')
-//   ],
-//   authController.verifyOTP
-// );
-
-// // =====================================================
-// // REFRESH TOKEN
-// // POST /api/auth/refresh
-// // =====================================================
-
-// router.post(
-//   '/refresh',
-//   authController.refresh
-// );
-
-// // =====================================================
-// // GET LOGGED-IN USER
-// // GET /api/auth/me
-// // =====================================================
-
-// router.get(
-//   '/me',
-//   protect,
-//   authController.getMe
-// );
-
-// // =====================================================
-// // UPDATE PROFILE
-// // PUT /api/auth/profile
-// // =====================================================
-
-// router.put(
-//   '/profile',
-//   protect,
-//   authController.updateProfile
-// );
-
-// // =====================================================
-// // LOGOUT
-// // POST /api/auth/logout
-// // =====================================================
-
-// router.post(
-//   '/logout',
-//   protect,
-//   authController.logout
-// );
-
-// module.exports = router;
-
-const express = require("express");
-const { body, validationResult } = require("express-validator");
-
-const authController = require("../controllers/authController");
-const { protect } = require("../middleware/auth");
+const authController = require('../controllers/authController');
+const { protect } = require('../middleware/auth');
 
 const router = express.Router();
-
-// =====================================================
-// VALIDATION MIDDLEWARE
-// =====================================================
-
-function validateRequest(req, res, next) {
-  const errors = validationResult(req);
-
-  if (!errors.isEmpty()) {
-    return res.status(400).json({
-      status: "error",
-      message: "Validation failed",
-      errors: errors.array(),
-    });
-  }
-
-  return next();
-}
-
-// =====================================================
-// PHONE VALIDATION
-// Supports:
-// 9876543210
-// 919876543210
-// +919876543210
-// =====================================================
-
-const phoneValidation = body("phone")
-  .trim()
-  .notEmpty()
-  .withMessage("Mobile number is required")
-  .matches(/^(?:\+?91)?[6-9]\d{9}$/)
-  .withMessage("Please enter a valid Indian mobile number");
 
 // =====================================================
 // SEND OTP
@@ -305,10 +176,14 @@ const phoneValidation = body("phone")
 // =====================================================
 
 router.post(
-  "/send-otp",
+  '/send-otp',
   [
-    phoneValidation,
-    validateRequest,
+    body('phone')
+      .trim()
+      .notEmpty()
+      .withMessage('Mobile number is required')
+      .matches(/^(?:\+91)?[6-9]\d{9}$/)
+      .withMessage('Please enter a valid Indian mobile number')
   ],
   authController.sendOTP
 );
@@ -319,18 +194,21 @@ router.post(
 // =====================================================
 
 router.post(
-  "/verify-otp",
+  '/verify-otp',
   [
-    phoneValidation,
-
-    body("otp")
+    body('phone')
       .trim()
       .notEmpty()
-      .withMessage("OTP is required")
-      .matches(/^\d{6}$/)
-      .withMessage("OTP must be 6 digits"),
+      .withMessage('Mobile number is required')
+      .matches(/^(?:\+91)?[6-9]\d{9}$/)
+      .withMessage('Please enter a valid Indian mobile number'),
 
-    validateRequest,
+    body('otp')
+      .trim()
+      .notEmpty()
+      .withMessage('OTP is required')
+      .matches(/^\d{6}$/)
+      .withMessage('OTP must be 6 digits')
   ],
   authController.verifyOTP
 );
@@ -338,20 +216,10 @@ router.post(
 // =====================================================
 // REFRESH TOKEN
 // POST /api/auth/refresh
-// Public route.
-// Refresh token is validated inside authService.
 // =====================================================
 
 router.post(
-  "/refresh",
-  [
-    body("refreshToken")
-      .trim()
-      .notEmpty()
-      .withMessage("Refresh token is required"),
-
-    validateRequest,
-  ],
+  '/refresh',
   authController.refresh
 );
 
@@ -361,7 +229,7 @@ router.post(
 // =====================================================
 
 router.get(
-  "/me",
+  '/me',
   protect,
   authController.getMe
 );
@@ -372,7 +240,7 @@ router.get(
 // =====================================================
 
 router.put(
-  "/profile",
+  '/profile',
   protect,
   authController.updateProfile
 );
@@ -383,22 +251,9 @@ router.put(
 // =====================================================
 
 router.post(
-  "/logout",
-  [
-    protect,
-
-    body("refreshToken")
-      .trim()
-      .notEmpty()
-      .withMessage("Refresh token is required"),
-
-    validateRequest,
-  ],
+  '/logout',
+  protect,
   authController.logout
 );
-
-// =====================================================
-// EXPORT
-// =====================================================
 
 module.exports = router;
