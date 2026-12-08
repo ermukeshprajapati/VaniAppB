@@ -590,16 +590,12 @@
 
 
 
+const mongoose = require("mongoose");
+const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
 
-
-
-
-const mongoose = require('mongoose');
-const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
-
-const User = require('../models/User');
-const Worker = require('../models/Worker');
+const User = require("../models/User");
+const Worker = require("../models/Worker");
 
 // =====================================================
 // CONFIGURATION
@@ -610,11 +606,11 @@ const OTP_RESEND_WAIT_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 
 const JWT_SECRET = process.env.JWT_SECRET;
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "7d";
 
 const TWOFACTOR_API_KEY = process.env.TWOFACTOR_API_KEY;
 const TWOFACTOR_TEMPLATE =
-  process.env.TWOFACTOR_TEMPLATE || 'VANI_LOGIN';
+  process.env.TWOFACTOR_TEMPLATE || "VANI_LOGIN";
 
 const OTP_ENCRYPTION_KEY = process.env.OTP_ENCRYPTION_KEY;
 
@@ -628,62 +624,75 @@ const loginOTPSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true
+      trim: true,
     },
 
     otpHash: {
       type: String,
       required: true,
-      select: false
+      select: false,
     },
 
     encryptedOTP: {
       type: String,
       required: true,
-      select: false
+      select: false,
     },
 
     iv: {
       type: String,
       required: true,
-      select: false
+      select: false,
     },
 
     authTag: {
       type: String,
       required: true,
-      select: false
+      select: false,
     },
 
     expiresAt: {
       type: Date,
       required: true,
-      index: { expires: 0 }
+      index: {
+        expires: 0,
+      },
     },
 
     lastSentAt: {
       type: Date,
-      default: Date.now
+      default: Date.now,
     },
 
     attempts: {
       type: Number,
-      default: 0
+      default: 0,
+      min: 0,
     },
 
     used: {
       type: Boolean,
-      default: false
-    }
+      default: false,
+    },
   },
   {
-    timestamps: true
+    timestamps: true,
   }
 );
 
 const LoginOTP =
   mongoose.models.LoginOTP ||
-  mongoose.model('LoginOTP', loginOTPSchema);
+  mongoose.model("LoginOTP", loginOTPSchema);
+
+// =====================================================
+// CUSTOM ERROR HELPER
+// =====================================================
+
+function createError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
 
 // =====================================================
 // PHONE NUMBER HELPERS
@@ -691,19 +700,23 @@ const LoginOTP =
 
 function normalizePhone(phone) {
   if (!phone) {
-    throw new Error('Mobile number is required');
+    throw createError("Mobile number is required");
   }
 
-  let value = String(phone).trim().replace(/[\s-]/g, '');
+  let value = String(phone)
+    .trim()
+    .replace(/[\s-]/g, "");
 
-  if (value.startsWith('+91')) {
+  if (value.startsWith("+91")) {
     value = value.substring(3);
-  } else if (value.startsWith('91') && value.length === 12) {
+  } else if (value.startsWith("91") && value.length === 12) {
     value = value.substring(2);
   }
 
   if (!/^[6-9]\d{9}$/.test(value)) {
-    throw new Error('Please enter a valid Indian mobile number');
+    throw createError(
+      "Please enter a valid Indian mobile number"
+    );
   }
 
   return value;
@@ -715,14 +728,17 @@ function normalizePhone(phone) {
 
 function getJWTSecret() {
   if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET is missing in environment variables');
+    throw createError(
+      "JWT_SECRET is missing in environment variables",
+      500
+    );
   }
 
   return JWT_SECRET;
 }
 
 // =====================================================
-// OTP ENCRYPTION
+// OTP ENCRYPTION KEY
 // =====================================================
 
 function getEncryptionKey() {
@@ -730,60 +746,78 @@ function getEncryptionKey() {
     !OTP_ENCRYPTION_KEY ||
     !/^[0-9a-fA-F]{64}$/.test(OTP_ENCRYPTION_KEY)
   ) {
-    throw new Error(
-      'OTP_ENCRYPTION_KEY must be a 64-character hexadecimal key'
+    throw createError(
+      "OTP_ENCRYPTION_KEY must be a 64-character hexadecimal key",
+      500
     );
   }
 
-  return Buffer.from(OTP_ENCRYPTION_KEY, 'hex');
+  return Buffer.from(OTP_ENCRYPTION_KEY, "hex");
 }
+
+// =====================================================
+// ENCRYPT OTP
+// =====================================================
 
 function encryptOTP(otp) {
   const iv = crypto.randomBytes(12);
 
   const cipher = crypto.createCipheriv(
-    'aes-256-gcm',
+    "aes-256-gcm",
     getEncryptionKey(),
     iv
   );
 
-  let encrypted = cipher.update(otp, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
+  let encrypted = cipher.update(
+    otp,
+    "utf8",
+    "hex"
+  );
+
+  encrypted += cipher.final("hex");
 
   return {
     encryptedOTP: encrypted,
-    iv: iv.toString('hex'),
-    authTag: cipher.getAuthTag().toString('hex')
+    iv: iv.toString("hex"),
+    authTag: cipher.getAuthTag().toString("hex"),
   };
 }
 
+// =====================================================
+// DECRYPT OTP
+// =====================================================
+
 function decryptOTP(record) {
   const decipher = crypto.createDecipheriv(
-    'aes-256-gcm',
+    "aes-256-gcm",
     getEncryptionKey(),
-    Buffer.from(record.iv, 'hex')
+    Buffer.from(record.iv, "hex")
   );
 
   decipher.setAuthTag(
-    Buffer.from(record.authTag, 'hex')
+    Buffer.from(record.authTag, "hex")
   );
 
   let decrypted = decipher.update(
     record.encryptedOTP,
-    'hex',
-    'utf8'
+    "hex",
+    "utf8"
   );
 
-  decrypted += decipher.final('utf8');
+  decrypted += decipher.final("utf8");
 
   return decrypted;
 }
 
+// =====================================================
+// HASH OTP
+// =====================================================
+
 function hashOTP(phone, otp) {
   return crypto
-    .createHmac('sha256', getEncryptionKey())
+    .createHmac("sha256", getEncryptionKey())
     .update(`${phone}:${otp}`)
-    .digest('hex');
+    .digest("hex");
 }
 
 // =====================================================
@@ -792,24 +826,39 @@ function hashOTP(phone, otp) {
 
 async function sendOTPThroughProvider(phone, otp) {
   if (!TWOFACTOR_API_KEY) {
-    throw new Error('2Factor API key is missing');
+    throw createError(
+      "2Factor API key is missing",
+      500
+    );
   }
 
   const url =
     `https://2factor.in/API/V1/${encodeURIComponent(TWOFACTOR_API_KEY)}` +
-    `/SMS/${encodeURIComponent('91' + phone)}` +
+    `/SMS/${encodeURIComponent("91" + phone)}` +
     `/${encodeURIComponent(otp)}` +
     `/${encodeURIComponent(TWOFACTOR_TEMPLATE)}`;
 
-  const response = await fetch(url, {
-    method: 'GET',
-    signal: AbortSignal.timeout(15000)
-  });
+  let response;
+
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (error) {
+    throw createError(
+      "Unable to connect to OTP SMS service",
+      502
+    );
+  }
 
   const responseText = await response.text();
 
   if (!response.ok) {
-    throw new Error('OTP SMS service request failed');
+    throw createError(
+      "OTP SMS service request failed",
+      502
+    );
   }
 
   let result;
@@ -820,25 +869,31 @@ async function sendOTPThroughProvider(phone, otp) {
     result = responseText;
   }
 
-  if (result && typeof result === 'object') {
+  if (result && typeof result === "object") {
     const status = String(
-      result.Status || result.status || ''
+      result.Status || result.status || ""
     ).toLowerCase();
 
     if (
-      status === 'error' ||
-      status === 'failed' ||
-      status === 'failure'
+      status === "error" ||
+      status === "failed" ||
+      status === "failure"
     ) {
-      throw new Error('OTP SMS could not be sent');
+      throw createError(
+        "OTP SMS could not be sent",
+        502
+      );
     }
   }
 
   if (
-    typeof result === 'string' &&
+    typeof result === "string" &&
     /error|failed|failure/i.test(result)
   ) {
-    throw new Error('OTP SMS could not be sent');
+    throw createError(
+      "OTP SMS could not be sent",
+      502
+    );
   }
 
   return result;
@@ -860,58 +915,74 @@ async function sendLoginOTP(phoneNumber) {
   const phone = normalizePhone(phoneNumber);
   const now = new Date();
 
-  const existingOTP = await LoginOTP.findOne({ phone })
-    .select('+otpHash +encryptedOTP +iv +authTag');
+  const existingOTP = await LoginOTP.findOne({
+    phone,
+  }).select(
+    "+otpHash +encryptedOTP +iv +authTag"
+  );
 
-  // Existing OTP is still valid.
+  // ===================================================
+  // EXISTING OTP STILL VALID
+  // ===================================================
+
   if (
     existingOTP &&
     !existingOTP.used &&
     existingOTP.expiresAt > now
   ) {
     const elapsed =
-      now.getTime() - existingOTP.lastSentAt.getTime();
+      now.getTime() -
+      existingOTP.lastSentAt.getTime();
 
     if (elapsed < OTP_RESEND_WAIT_MS) {
       const remaining = Math.ceil(
         (OTP_RESEND_WAIT_MS - elapsed) / 1000
       );
 
-      const error = new Error(
-        `Please wait ${remaining} seconds before requesting OTP again`
+      throw createError(
+        `Please wait ${remaining} seconds before requesting OTP again`,
+        429
       );
-
-      error.statusCode = 429;
-      throw error;
     }
 
-    // Resend the same OTP while it is valid.
+    // Send the same OTP again.
     const sameOTP = decryptOTP(existingOTP);
 
-    await sendOTPThroughProvider(phone, sameOTP);
+    await sendOTPThroughProvider(
+      phone,
+      sameOTP
+    );
 
     existingOTP.lastSentAt = now;
+
     await existingOTP.save();
 
     return {
       phone,
-      message: 'OTP resent successfully',
+      message: "OTP resent successfully",
       expiresIn: Math.max(
         0,
         Math.ceil(
-          (existingOTP.expiresAt.getTime() - now.getTime()) / 1000
+          (existingOTP.expiresAt.getTime() -
+            now.getTime()) /
+            1000
         )
       ),
-      resendAfter: 60
+      resendAfter: 60,
     };
   }
 
-  // Generate a new OTP.
+  // ===================================================
+  // GENERATE NEW OTP
+  // ===================================================
+
   const otp = generateOTP();
+
   const encrypted = encryptOTP(otp);
+
   const otpHash = hashOTP(phone, otp);
 
-  // Send SMS before saving the new OTP.
+  // Send SMS before saving OTP.
   await sendOTPThroughProvider(phone, otp);
 
   const expiresAt = new Date(
@@ -919,7 +990,9 @@ async function sendLoginOTP(phoneNumber) {
   );
 
   await LoginOTP.findOneAndUpdate(
-    { phone },
+    {
+      phone,
+    },
     {
       $set: {
         phone,
@@ -930,22 +1003,22 @@ async function sendLoginOTP(phoneNumber) {
         expiresAt,
         lastSentAt: now,
         attempts: 0,
-        used: false
-      }
+        used: false,
+      },
     },
     {
       upsert: true,
       new: true,
       runValidators: true,
-      setDefaultsOnInsert: true
+      setDefaultsOnInsert: true,
     }
   );
 
   return {
     phone,
-    message: 'OTP sent successfully',
+    message: "OTP sent successfully",
     expiresIn: 300,
-    resendAfter: 60
+    resendAfter: 60,
   };
 }
 
@@ -957,11 +1030,11 @@ function generateAuthToken(user) {
   return jwt.sign(
     {
       id: user._id.toString(),
-      role: 'user'
+      role: "user",
     },
     getJWTSecret(),
     {
-      expiresIn: JWT_EXPIRES_IN
+      expiresIn: JWT_EXPIRES_IN,
     }
   );
 }
@@ -975,11 +1048,11 @@ function generateWorkerAuthToken(worker, user) {
     {
       id: worker._id.toString(),
       userId: user._id.toString(),
-      role: 'worker'
+      role: "worker",
     },
     getJWTSecret(),
     {
-      expiresIn: JWT_EXPIRES_IN
+      expiresIn: JWT_EXPIRES_IN,
     }
   );
 }
@@ -1008,13 +1081,13 @@ function sanitizeUser(user) {
 
 async function findWorkerForUser(user) {
   let worker = await Worker.findOne({
-    userId: user._id
+    userId: user._id,
   });
 
-  // Support older Worker records that may not have userId.
+  // Support legacy Worker records.
   if (!worker) {
     worker = await Worker.findOne({
-      phone: user.phone
+      phone: user.phone,
     });
   }
 
@@ -1022,10 +1095,30 @@ async function findWorkerForUser(user) {
     return null;
   }
 
-  // Link legacy Worker profile to this User account.
+  // Prevent linking another User's Worker profile.
+  if (
+    worker.userId &&
+    worker.userId.toString() !== user._id.toString()
+  ) {
+    throw createError(
+      "This Worker profile is linked to another account",
+      403
+    );
+  }
+
+  // Link legacy Worker profile.
   if (!worker.userId) {
     worker.userId = user._id;
     await worker.save();
+  }
+
+  // Synchronize User Worker reference.
+  if (
+    !user.workerProfile ||
+    user.workerProfile.toString() !== worker._id.toString()
+  ) {
+    user.workerProfile = worker._id;
+    await user.save();
   }
 
   return worker;
@@ -1035,78 +1128,178 @@ async function findWorkerForUser(user) {
 // VERIFY LOGIN OTP
 // =====================================================
 
-async function verifyLoginOTP(phoneNumber, enteredOTP) {
+async function verifyLoginOTP(
+  phoneNumber,
+  enteredOTP
+) {
   const phone = normalizePhone(phoneNumber);
-  const otp = String(enteredOTP || '').trim();
+
+  const otp = String(
+    enteredOTP || ""
+  ).trim();
 
   if (!/^\d{6}$/.test(otp)) {
-    throw new Error('Please enter a valid 6-digit OTP');
+    throw createError(
+      "Please enter a valid 6-digit OTP"
+    );
   }
 
-  const record = await LoginOTP.findOne({ phone })
-    .select('+otpHash');
+  // ===================================================
+  // FIND OTP RECORD
+  // ===================================================
 
-  if (!record || record.used) {
-    throw new Error('OTP not found. Please request a new OTP');
+  const record = await LoginOTP.findOne({
+    phone,
+  }).select("+otpHash");
+
+  if (!record) {
+    throw createError(
+      "OTP not found. Please request a new OTP"
+    );
+  }
+
+  if (record.used) {
+    throw createError(
+      "OTP has already been used"
+    );
   }
 
   if (record.expiresAt <= new Date()) {
-    await LoginOTP.deleteOne({ _id: record._id });
+    await LoginOTP.deleteOne({
+      _id: record._id,
+    });
 
-    throw new Error('OTP has expired. Please request a new OTP');
+    throw createError(
+      "OTP has expired. Please request a new OTP"
+    );
   }
 
   if (record.attempts >= MAX_OTP_ATTEMPTS) {
-    await LoginOTP.deleteOne({ _id: record._id });
+    await LoginOTP.deleteOne({
+      _id: record._id,
+    });
 
-    throw new Error('Maximum OTP attempts exceeded');
+    throw createError(
+      "Maximum OTP attempts exceeded"
+    );
   }
 
-  const submittedHash = hashOTP(phone, otp);
+  // ===================================================
+  // VERIFY OTP HASH
+  // ===================================================
 
-  const storedHash = Buffer.from(record.otpHash, 'hex');
-  const receivedHash = Buffer.from(submittedHash, 'hex');
+  const submittedHash = hashOTP(
+    phone,
+    otp
+  );
+
+  const storedHash = Buffer.from(
+    record.otpHash,
+    "hex"
+  );
+
+  const receivedHash = Buffer.from(
+    submittedHash,
+    "hex"
+  );
 
   const isValid =
     storedHash.length === receivedHash.length &&
-    crypto.timingSafeEqual(storedHash, receivedHash);
+    crypto.timingSafeEqual(
+      storedHash,
+      receivedHash
+    );
 
   if (!isValid) {
-    record.attempts += 1;
-    await record.save();
+    // Atomic attempt increment.
+    const updatedRecord =
+      await LoginOTP.findOneAndUpdate(
+        {
+          _id: record._id,
+          used: false,
+          attempts: {
+            $lt: MAX_OTP_ATTEMPTS,
+          },
+        },
+        {
+          $inc: {
+            attempts: 1,
+          },
+        },
+        {
+          new: true,
+        }
+      );
 
-    throw new Error('Incorrect OTP');
+    if (!updatedRecord) {
+      await LoginOTP.deleteOne({
+        _id: record._id,
+      });
+
+      throw createError(
+        "Maximum OTP attempts exceeded"
+      );
+    }
+
+    if (
+      updatedRecord.attempts >=
+      MAX_OTP_ATTEMPTS
+    ) {
+      await LoginOTP.deleteOne({
+        _id: record._id,
+      });
+
+      throw createError(
+        "Maximum OTP attempts exceeded"
+      );
+    }
+
+    throw createError("Incorrect OTP");
   }
 
-  // Atomically consume OTP to prevent reuse.
+  // ===================================================
+  // ATOMICALLY CONSUME OTP
+  // ===================================================
+
   const consumedOTP = await LoginOTP.deleteOne({
     _id: record._id,
     otpHash: record.otpHash,
-    used: false
+    used: false,
+    expiresAt: {
+      $gt: new Date(),
+    },
   });
 
   if (consumedOTP.deletedCount !== 1) {
-    throw new Error('OTP has already been used. Please login again');
+    throw createError(
+      "OTP has already been used or expired"
+    );
   }
 
-  // Find existing User.
-  let user = await User.findOne({ phone });
+  // ===================================================
+  // FIND OR CREATE USER
+  // ===================================================
 
-  // Automatically create User for a new mobile number.
+  let user = await User.findOne({
+    phone,
+  });
+
   if (!user) {
     try {
       user = await User.create({
         phone,
-        name: '',
-        role: 'user',
-        status: 'active',
+        name: "",
+        role: "user",
+        status: "active",
         isActive: true,
-        isBlocked: false
+        isBlocked: false,
       });
     } catch (error) {
-      // Handle simultaneous registration requests.
+      // Handle simultaneous account creation.
       if (error.code === 11000) {
-        user = await User.findOne({ phone });
+        user = await User.findOne({
+          phone,
+        });
       } else {
         throw error;
       }
@@ -1114,65 +1307,105 @@ async function verifyLoginOTP(phoneNumber, enteredOTP) {
   }
 
   if (!user) {
-    throw new Error('Unable to create or find your account');
+    throw createError(
+      "Unable to create or find your account",
+      500
+    );
   }
 
-  // Blocked or inactive User cannot login.
+  // ===================================================
+  // CHECK USER STATUS
+  // ===================================================
+
   if (
-    user.status === 'blocked' ||
+    user.status === "blocked" ||
     user.isBlocked === true ||
     user.isActive === false
   ) {
-    throw new Error('Your account is blocked or inactive');
+    throw createError(
+      "Your account is blocked or inactive",
+      403
+    );
   }
 
-  // Update User login information.
+  // ===================================================
+  // UPDATE USER LOGIN HISTORY
+  // ===================================================
+
   user.lastLogin = new Date();
 
-  user.loginHistory = user.loginHistory || [];
+  user.loginHistory =
+    user.loginHistory || [];
 
   user.loginHistory.push({
     date: new Date(),
-    ipAddress: '',
-    userAgent: ''
+    ipAddress: "",
+    userAgent: "",
   });
 
   if (user.loginHistory.length > 20) {
-    user.loginHistory = user.loginHistory.slice(-20);
+    user.loginHistory =
+      user.loginHistory.slice(-20);
   }
 
   await user.save();
 
-  // Find linked Worker profile.
+  // ===================================================
+  // FIND WORKER PROFILE
+  // ===================================================
+
   const worker = await findWorkerForUser(user);
 
-  // Blocked Worker cannot login through User account either.
-  if (worker && worker.status === 'blocked') {
-    throw new Error('Your Worker account is blocked');
+  // ===================================================
+  // CHECK WORKER STATUS
+  // ===================================================
+
+  if (worker && worker.status === "blocked") {
+    throw createError(
+      "Your Worker account is blocked",
+      403
+    );
   }
 
-  // Approved Worker gets Worker token.
-  if (worker && worker.status === 'approved') {
+  // ===================================================
+  // APPROVED WORKER LOGIN
+  // ===================================================
+
+  if (worker && worker.status === "approved") {
     worker.lastLogin = new Date();
+
     await worker.save();
 
     return {
-      token: generateWorkerAuthToken(worker, user),
+      token: generateWorkerAuthToken(
+        worker,
+        user
+      ),
+
       user: sanitizeUser(user),
-      role: 'worker',
-      workerProfile: worker
+
+      role: "worker",
+
+      workerProfile: worker,
     };
   }
 
-  // Pending or rejected Worker continues as normal User.
-  // Rejected Worker can reapply from the User Profile.
-  const token = generateAuthToken(user);
+  // ===================================================
+  // NORMAL USER LOGIN
+  // ===================================================
+
+  // Pending Worker and rejected Worker continue
+  // using the normal User account.
 
   return {
-    token,
+    token: generateAuthToken(user),
+
     user: sanitizeUser(user),
-    role: 'user',
-    workerProfile: worker || user.workerProfile || null
+
+    role: "user",
+
+    workerProfile:
+      worker || user.workerProfile || null,
   };
 }
 
@@ -1182,71 +1415,141 @@ async function verifyLoginOTP(phoneNumber, enteredOTP) {
 
 async function refreshAuth(refreshToken) {
   if (!refreshToken) {
-    throw new Error('Refresh token is required');
+    throw createError(
+      "Refresh token is required"
+    );
   }
 
-  const decoded = jwt.verify(
-    refreshToken,
-    getJWTSecret()
-  );
+  let decoded;
 
-  // Refresh Worker session.
-  if (decoded.role === 'worker') {
-    const worker = await Worker.findById(decoded.id);
+  try {
+    decoded = jwt.verify(
+      refreshToken,
+      getJWTSecret()
+    );
+  } catch (error) {
+    throw createError(
+      "Invalid or expired token",
+      401
+    );
+  }
+
+  // ===================================================
+  // WORKER REFRESH
+  // ===================================================
+
+  if (decoded.role === "worker") {
+    const worker = await Worker.findById(
+      decoded.id
+    );
 
     if (!worker) {
-      throw new Error('Worker account not found');
+      throw createError(
+        "Worker account not found",
+        404
+      );
     }
 
-    if (worker.status === 'blocked') {
-      throw new Error('Worker account is blocked');
+    if (worker.status === "blocked") {
+      throw createError(
+        "Worker account is blocked",
+        403
+      );
     }
 
-    if (worker.status !== 'approved') {
-      throw new Error('Worker account is not approved');
+    if (worker.status !== "approved") {
+      throw createError(
+        "Worker account is not approved",
+        403
+      );
+    }
+
+    if (
+      !worker.userId ||
+      worker.userId.toString() !==
+        String(decoded.userId)
+    ) {
+      throw createError(
+        "Worker account link is invalid",
+        403
+      );
     }
 
     const user = await User.findById(
-      decoded.userId || worker.userId
+      decoded.userId
     );
 
     if (
       !user ||
-      user.status === 'blocked' ||
+      user.status === "blocked" ||
       user.isBlocked === true ||
       user.isActive === false
     ) {
-      throw new Error('User account is blocked or inactive');
+      throw createError(
+        "User account is blocked or inactive",
+        403
+      );
     }
 
     return {
-      token: generateWorkerAuthToken(worker, user),
+      token: generateWorkerAuthToken(
+        worker,
+        user
+      ),
+
       user: sanitizeUser(user),
-      role: 'worker',
-      workerProfile: worker
+
+      role: "worker",
+
+      workerProfile: worker,
     };
   }
 
-  // Refresh normal User session.
-  const user = await User.findById(decoded.id);
+  // ===================================================
+  // USER REFRESH
+  // ===================================================
+
+  if (
+    decoded.role !== "user" &&
+    decoded.role !== "customer"
+  ) {
+    throw createError(
+      "Invalid account role",
+      401
+    );
+  }
+
+  const user = await User.findById(
+    decoded.id
+  );
 
   if (!user) {
-    throw new Error('User not found');
+    throw createError(
+      "User not found",
+      404
+    );
   }
 
   if (
-    user.status === 'blocked' ||
+    user.status === "blocked" ||
     user.isBlocked === true ||
     user.isActive === false
   ) {
-    throw new Error('Account is blocked or inactive');
+    throw createError(
+      "Account is blocked or inactive",
+      403
+    );
   }
 
   return {
     token: generateAuthToken(user),
+
     user: sanitizeUser(user),
-    role: 'user',
-    workerProfile: user.workerProfile || null
+
+    role: "user",
+
+    workerProfile:
+      user.workerProfile || null,
   };
 }
 
@@ -1255,22 +1558,38 @@ async function refreshAuth(refreshToken) {
 // =====================================================
 
 async function logout(userId, refreshToken) {
+  if (!userId) {
+    throw createError(
+      "User ID is required"
+    );
+  }
+
+  if (!mongoose.isValidObjectId(userId)) {
+    throw createError(
+      "Invalid User ID"
+    );
+  }
+
   const user = await User.findById(userId);
 
   if (!user) {
-    throw new Error('User not found');
+    throw createError(
+      "User not found",
+      404
+    );
   }
 
   if (refreshToken && user.refreshTokens) {
-    user.refreshTokens = user.refreshTokens.filter(
-      item => item.token !== refreshToken
-    );
+    user.refreshTokens =
+      user.refreshTokens.filter(
+        (item) => item.token !== refreshToken
+      );
 
     await user.save();
   }
 
   return {
-    message: 'Logged out successfully'
+    message: "Logged out successfully",
   };
 }
 
@@ -1279,10 +1598,19 @@ async function logout(userId, refreshToken) {
 // =====================================================
 
 async function getProfile(userId) {
+  if (!mongoose.isValidObjectId(userId)) {
+    throw createError(
+      "Invalid User ID"
+    );
+  }
+
   const user = await User.findById(userId);
 
   if (!user) {
-    throw new Error('User not found');
+    throw createError(
+      "User not found",
+      404
+    );
   }
 
   return sanitizeUser(user);
@@ -1292,27 +1620,44 @@ async function getProfile(userId) {
 // UPDATE USER PROFILE
 // =====================================================
 
-async function updateUserProfile(userId, updateData = {}) {
+async function updateUserProfile(
+  userId,
+  updateData = {}
+) {
+  if (!mongoose.isValidObjectId(userId)) {
+    throw createError(
+      "Invalid User ID"
+    );
+  }
+
   const user = await User.findById(userId);
 
   if (!user) {
-    throw new Error('User not found');
+    throw createError(
+      "User not found",
+      404
+    );
   }
 
   const allowedFields = [
-    'name',
-    'addresses'
+    "name",
+    "addresses",
   ];
 
   for (const field of allowedFields) {
     if (
-      Object.prototype.hasOwnProperty.call(updateData, field)
+      Object.prototype.hasOwnProperty.call(
+        updateData,
+        field
+      )
     ) {
       user[field] = updateData[field];
     }
   }
 
-  // Phone number cannot be changed without OTP verification.
+  // Phone number can only be changed through
+  // a separately verified OTP process.
+
   await user.save();
 
   return sanitizeUser(user);
@@ -1328,5 +1673,5 @@ module.exports = {
   refreshAuth,
   logout,
   getProfile,
-  updateUserProfile
+  updateUserProfile,
 };
