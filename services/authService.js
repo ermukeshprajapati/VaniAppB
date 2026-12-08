@@ -1,456 +1,31 @@
 
-const mongoose = require('mongoose');
-const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+
+const User = require("../models/User");
+const jwt = require("jsonwebtoken");
+const bcrypt = require("bcryptjs");
+const { nanoid } = require("nanoid");
+const crypto = require("crypto");
+const nodemailer = require("nodemailer");
 
 // =====================================================
-// CONFIGURATION
+// GENERATE JWT TOKEN
 // =====================================================
 
-const OTP_EXPIRY_MS = 5 * 60 * 1000;
-const OTP_RESEND_WAIT_MS = 60 * 1000;
-const MAX_OTP_ATTEMPTS = 5;
-
-const JWT_SECRET = process.env.JWT_SECRET;
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
-
-const TWOFACTOR_API_KEY = process.env.TWOFACTOR_API_KEY;
-const TWOFACTOR_TEMPLATE =
-  process.env.TWOFACTOR_TEMPLATE || 'VANI_LOGIN';
-
-// OTP_ENCRYPTION_KEY must be a 32-byte hexadecimal key.
-const OTP_ENCRYPTION_KEY = process.env.OTP_ENCRYPTION_KEY;
-
-// =====================================================
-// OTP DATABASE MODEL
-// =====================================================
-
-const loginOTPSchema = new mongoose.Schema(
-  {
-    phone: {
-      type: String,
-      required: true,
-      unique: true,
-      index: true
-    },
-
-    otpHash: {
-      type: String,
-      required: true,
-      select: false
-    },
-
-    encryptedOTP: {
-      type: String,
-      required: true,
-      select: false
-    },
-
-    iv: {
-      type: String,
-      required: true,
-      select: false
-    },
-
-    authTag: {
-      type: String,
-      required: true,
-      select: false
-    },
-
-    expiresAt: {
-      type: Date,
-      required: true,
-      index: { expires: 0 }
-    },
-
-    lastSentAt: {
-      type: Date,
-      default: Date.now
-    },
-
-    attempts: {
-      type: Number,
-      default: 0
-    },
-
-    used: {
-      type: Boolean,
-      default: false
-    }
-  },
-  {
-    timestamps: true
-  }
-);
-
-const LoginOTP =
-  mongoose.models.LoginOTP ||
-  mongoose.model('LoginOTP', loginOTPSchema);
-
-// =====================================================
-// PHONE NUMBER HELPERS
-// =====================================================
-
-function normalizePhone(phone) {
-  if (!phone) {
-    throw new Error('Mobile number is required');
-  }
-
-  let value = String(phone).replace(/\s+/g, '').trim();
-
-  if (value.startsWith('+91')) {
-    value = value.substring(3);
-  } else if (value.startsWith('91') && value.length === 12) {
-    value = value.substring(2);
-  }
-
-  if (!/^[6-9]\d{9}$/.test(value)) {
-    throw new Error('Please enter a valid Indian mobile number');
-  }
-
-  return value;
-}
-
-// =====================================================
-// OTP ENCRYPTION
-// =====================================================
-
-function getEncryptionKey() {
-  if (!OTP_ENCRYPTION_KEY ||
-      !/^[0-9a-fA-F]{64}$/.test(OTP_ENCRYPTION_KEY)) {
-    throw new Error(
-      'OTP_ENCRYPTION_KEY must be a 64-character hexadecimal key'
-    );
-  }
-
-  return Buffer.from(OTP_ENCRYPTION_KEY, 'hex');
-}
-
-function encryptOTP(otp) {
-  const iv = crypto.randomBytes(12);
-
-  const cipher = crypto.createCipheriv(
-    'aes-256-gcm',
-    getEncryptionKey(),
-    iv
-  );
-
-  let encrypted = cipher.update(otp, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-
-  return {
-    encryptedOTP: encrypted,
-    iv: iv.toString('hex'),
-    authTag: cipher.getAuthTag().toString('hex')
-  };
-}
-
-function decryptOTP(record) {
-  const decipher = crypto.createDecipheriv(
-    'aes-256-gcm',
-    getEncryptionKey(),
-    Buffer.from(record.iv, 'hex')
-  );
-
-  decipher.setAuthTag(
-    Buffer.from(record.authTag, 'hex')
-  );
-
-  let decrypted = decipher.update(
-    record.encryptedOTP,
-    'hex',
-    'utf8'
-  );
-
-  decrypted += decipher.final('utf8');
-
-  return decrypted;
-}
-
-function hashOTP(phone, otp) {
-  return crypto
-    .createHmac('sha256', getEncryptionKey())
-    .update(`${phone}:${otp}`)
-    .digest('hex');
-}
-
-// =====================================================
-// SEND OTP THROUGH 2FACTOR
-// =====================================================
-
-async function sendOTPThroughProvider(phone, otp) {
-  if (!TWOFACTOR_API_KEY) {
-    throw new Error('2Factor API key is missing');
-  }
-
-  const url =
-    `https://2factor.in/API/V1/${encodeURIComponent(TWOFACTOR_API_KEY)}` +
-    `/SMS/${encodeURIComponent('91' + phone)}` +
-    `/${encodeURIComponent(otp)}` +
-    `/${encodeURIComponent(TWOFACTOR_TEMPLATE)}`;
-
-  const response = await fetch(url, {
-    method: 'GET',
-    signal: AbortSignal.timeout(15000)
-  });
-
-  const responseText = await response.text();
-
-  if (!response.ok) {
-    throw new Error('OTP SMS service request failed');
-  }
-
-  let result;
-
-  try {
-    result = JSON.parse(responseText);
-  } catch {
-    result = responseText;
-  }
-
-  const responseString =
-    typeof result === 'string'
-      ? result
-      : JSON.stringify(result);
-
-  if (
-    /error|failed|failure/i.test(responseString) ||
-    (result && typeof result === 'object' &&
-      String(result.Status || result.status || '').toLowerCase() === 'error')
-  ) {
-    throw new Error('OTP SMS could not be sent');
-  }
-
-  return result;
-}
-
-// =====================================================
-// GENERATE OTP
-// =====================================================
-
-function generateOTP() {
-  return crypto.randomInt(100000, 1000000).toString();
-}
-
-// =====================================================
-// SEND LOGIN OTP
-// =====================================================
-
-async function sendLoginOTP(phoneNumber) {
-  const phone = normalizePhone(phoneNumber);
-
-  const now = new Date();
-
-  let existingOTP = await LoginOTP.findOne({ phone })
-    .select('+otpHash +encryptedOTP +iv +authTag');
-
-  // Block resend if previous OTP is still inside cooldown.
-  if (
-    existingOTP &&
-    !existingOTP.used &&
-    existingOTP.expiresAt > now
-  ) {
-    const elapsed =
-      now.getTime() - existingOTP.lastSentAt.getTime();
-
-    if (elapsed < OTP_RESEND_WAIT_MS) {
-      const remaining = Math.ceil(
-        (OTP_RESEND_WAIT_MS - elapsed) / 1000
-      );
-
-      const error = new Error(
-        `Please wait ${remaining} seconds before requesting OTP again`
-      );
-
-      error.statusCode = 429;
-      throw error;
-    }
-
-    // Reuse the same OTP while it remains valid.
-    const sameOTP = decryptOTP(existingOTP);
-
-    await sendOTPThroughProvider(phone, sameOTP);
-
-    existingOTP.lastSentAt = now;
-    await existingOTP.save();
-
-    return {
-      phone,
-      message: 'OTP resent successfully',
-      expiresIn: Math.ceil(
-        (existingOTP.expiresAt.getTime() - now.getTime()) / 1000
-      ),
-      resendAfter: Math.ceil(OTP_RESEND_WAIT_MS / 1000)
-    };
-  }
-
-  // Generate a new OTP if the previous OTP has expired or was used.
-  const otp = generateOTP();
-
-  const encrypted = encryptOTP(otp);
-
-  const otpHash = hashOTP(phone, otp);
-
-  // Send SMS first. Do not save a usable OTP if sending fails.
-  await sendOTPThroughProvider(phone, otp);
-
-  const expiresAt = new Date(
-    now.getTime() + OTP_EXPIRY_MS
-  );
-
-  await LoginOTP.findOneAndUpdate(
-    { phone },
-    {
-      $set: {
-        phone,
-        otpHash,
-        encryptedOTP: encrypted.encryptedOTP,
-        iv: encrypted.iv,
-        authTag: encrypted.authTag,
-        expiresAt,
-        lastSentAt: now,
-        attempts: 0,
-        used: false
-      }
-    },
-    {
-      upsert: true,
-      new: true,
-      runValidators: true,
-      setDefaultsOnInsert: true
-    }
-  );
-
-  return {
-    phone,
-    message: 'OTP sent successfully',
-    expiresIn: 300,
-    resendAfter: 60
-  };
-}
-
-// =====================================================
-// VERIFY LOGIN OTP
-// =====================================================
-
-async function verifyLoginOTP(phoneNumber, enteredOTP) {
-  const phone = normalizePhone(phoneNumber);
-
-  const otp = String(enteredOTP || '').trim();
-
-  if (!/^\d{6}$/.test(otp)) {
-    throw new Error('Please enter a valid 6-digit OTP');
-  }
-
-  const record = await LoginOTP.findOne({ phone })
-    .select('+otpHash');
-
-  if (!record || record.used) {
-    throw new Error('OTP not found. Please request a new OTP');
-  }
-
-  if (record.expiresAt <= new Date()) {
-    await LoginOTP.deleteOne({ _id: record._id });
-
-    throw new Error('OTP has expired. Please request a new OTP');
-  }
-
-  if (record.attempts >= MAX_OTP_ATTEMPTS) {
-    await LoginOTP.deleteOne({ _id: record._id });
-
-    throw new Error('Maximum OTP attempts exceeded');
-  }
-
-  const submittedHash = hashOTP(phone, otp);
-
-  const storedHash = Buffer.from(record.otpHash, 'hex');
-  const receivedHash = Buffer.from(submittedHash, 'hex');
-
-  const isValid =
-    storedHash.length === receivedHash.length &&
-    crypto.timingSafeEqual(storedHash, receivedHash);
-
-  if (!isValid) {
-    record.attempts += 1;
-    await record.save();
-
-    throw new Error('Incorrect OTP');
-  }
-
-  // Mark OTP as used before creating the session.
-  // It cannot be used again after successful verification.
-  await LoginOTP.deleteOne({ _id: record._id });
-
-  let user = await User.findOne({ phone });
-
-  // Automatically create a User account for a new phone number.
-  if (!user) {
-    user = await User.create({
-      phone,
-      name: '',
-      role: 'user',
-      status: 'active',
-      isActive: true,
-      isBlocked: false
-    });
-  }
-
-  if (
-    user.status === 'blocked' ||
-    user.isBlocked === true ||
-    user.isActive === false
-  ) {
-    throw new Error('Your account is blocked or inactive');
-  }
-
-  // Update login information.
-  user.lastLogin = new Date();
-
-  user.loginHistory = user.loginHistory || [];
-
-  user.loginHistory.push({
-    date: new Date(),
-    ipAddress: '',
-    userAgent: ''
-  });
-
-  // Keep only the latest 20 login records.
-  if (user.loginHistory.length > 20) {
-    user.loginHistory =
-      user.loginHistory.slice(-20);
-  }
-
-  await user.save();
-
-  const token = generateAuthToken(user);
-
-  return {
-    token,
-    user: sanitizeUser(user),
-    role: user.role === 'customer' ? 'user' : user.role,
-    workerProfile: user.workerProfile || null
-  };
-}
-
-// =====================================================
-// GENERATE AUTH TOKEN
-// =====================================================
-
-function generateAuthToken(user) {
-  if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET is missing');
+function signToken(user) {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret) {
+    throw new Error("JWT_SECRET is not configured");
   }
 
   return jwt.sign(
     {
       id: user._id.toString(),
-      role: user.role === 'customer' ? 'user' : user.role
+      role: user.role,
     },
-    JWT_SECRET,
+    secret,
     {
-      expiresIn: JWT_EXPIRES_IN
+      expiresIn: process.env.JWT_EXPIRES_IN || "7d",
     }
   );
 }
@@ -460,16 +35,245 @@ function generateAuthToken(user) {
 // =====================================================
 
 function sanitizeUser(user) {
-  const data = user.toObject
+  if (!user) {
+    return null;
+  }
+
+  const obj = user.toObject
     ? user.toObject()
     : { ...user };
 
-  delete data.passwordHash;
-  delete data.refreshTokens;
-  delete data.passwordResetToken;
-  delete data.passwordResetExpires;
+  if (obj._id) {
+    obj.id = obj._id.toString();
+    delete obj._id;
+  }
 
-  return data;
+  delete obj.password;
+  delete obj.passwordHash;
+  delete obj.refreshTokens;
+  delete obj.passwordResetToken;
+  delete obj.passwordResetExpires;
+
+  return obj;
+}
+
+// =====================================================
+// REGISTER NORMAL USER
+// CUSTOMER / ADMIN
+// =====================================================
+
+async function registerUser(payload) {
+  const {
+    name,
+    email,
+    phone,
+    password,
+    role,
+    adminKey,
+  } = payload;
+
+  if (!name || !name.trim()) {
+    throw {
+      statusCode: 400,
+      message: "Name is required.",
+    };
+  }
+
+  if (!email || !email.trim()) {
+    throw {
+      statusCode: 400,
+      message: "Email is required.",
+    };
+  }
+
+  if (!phone || !phone.trim()) {
+    throw {
+      statusCode: 400,
+      message: "Phone number is required.",
+    };
+  }
+
+  if (!password) {
+    throw {
+      statusCode: 400,
+      message: "Password is required.",
+    };
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const existing = await User.findOne({
+    email: normalizedEmail,
+  });
+
+  if (existing) {
+    throw {
+      statusCode: 409,
+      message: "User already exists.",
+    };
+  }
+
+  let finalRole = "customer";
+
+  // ===================================================
+  // CUSTOMER
+  // ===================================================
+
+  if (!role || role === "customer") {
+    finalRole = "customer";
+  }
+
+  // ===================================================
+  // ADMIN
+  // ===================================================
+
+  else if (role === "admin") {
+    if (
+      !process.env.ADMIN_REGISTRATION_KEY ||
+      adminKey !== process.env.ADMIN_REGISTRATION_KEY
+    ) {
+      throw {
+        statusCode: 403,
+        message: "Invalid admin registration key.",
+      };
+    }
+
+    finalRole = "admin";
+  }
+
+  // ===================================================
+  // WORKER
+  // ===================================================
+
+  else if (role === "worker") {
+    throw {
+      statusCode: 403,
+      message:
+        "Worker registration must use the worker registration API.",
+    };
+  } else {
+    throw {
+      statusCode: 400,
+      message: "Invalid role.",
+    };
+  }
+
+  const salt = await bcrypt.genSalt(
+    Number(process.env.BCRYPT_ROUNDS) || 12
+  );
+
+  const passwordHash = await bcrypt.hash(password, salt);
+
+  const user = await User.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    phone: phone.trim(),
+    passwordHash,
+    role: finalRole,
+    status: "active",
+  });
+
+  // ===================================================
+  // ACCESS TOKEN
+  // ===================================================
+
+  const token = signToken(user);
+
+  // ===================================================
+  // REFRESH TOKEN
+  // ===================================================
+
+  const refreshToken = nanoid(64);
+
+  if (!Array.isArray(user.refreshTokens)) {
+    user.refreshTokens = [];
+  }
+
+  user.refreshTokens.push({
+    tokenHash: refreshToken,
+    createdAt: new Date(),
+  });
+
+  await user.save();
+
+  return {
+    user: sanitizeUser(user),
+    token,
+    refreshToken,
+  };
+}
+
+// =====================================================
+// LOGIN NORMAL USER
+// =====================================================
+
+async function loginUser(email, password) {
+  if (!email || !password) {
+    throw {
+      statusCode: 400,
+      message: "Email and password are required.",
+    };
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const user = await User.findOne({
+    email: normalizedEmail,
+  });
+
+  if (!user) {
+    throw {
+      statusCode: 401,
+      message: "Invalid credentials.",
+    };
+  }
+
+  // Worker credentials belong to the Worker collection.
+  if (user.role === "worker") {
+    throw {
+      statusCode: 403,
+      message: "Please sign in through the worker login.",
+    };
+  }
+
+  if (user.status !== "active") {
+    throw {
+      statusCode: 403,
+      message: "Your account is blocked.",
+    };
+  }
+
+  const isMatch = await bcrypt.compare(
+    password,
+    user.passwordHash
+  );
+
+  if (!isMatch) {
+    throw {
+      statusCode: 401,
+      message: "Invalid credentials.",
+    };
+  }
+
+  const token = signToken(user);
+  const refreshToken = nanoid(64);
+
+  if (!Array.isArray(user.refreshTokens)) {
+    user.refreshTokens = [];
+  }
+
+  user.refreshTokens.push({
+    tokenHash: refreshToken,
+    createdAt: new Date(),
+  });
+
+  await user.save();
+
+  return {
+    user: sanitizeUser(user),
+    token,
+    refreshToken,
+  };
 }
 
 // =====================================================
@@ -478,31 +282,35 @@ function sanitizeUser(user) {
 
 async function refreshAuth(refreshToken) {
   if (!refreshToken) {
-    throw new Error('Refresh token is required');
+    throw {
+      statusCode: 400,
+      message: "Refresh token is required.",
+    };
   }
 
-  const decoded = jwt.verify(
-    refreshToken,
-    JWT_SECRET
-  );
-
-  const user = await User.findById(decoded.id);
+  const user = await User.findOne({
+    "refreshTokens.tokenHash": refreshToken,
+  });
 
   if (!user) {
-    throw new Error('User not found');
+    throw {
+      statusCode: 401,
+      message: "Invalid refresh token.",
+    };
   }
 
-  if (
-    user.status !== 'active' ||
-    user.isBlocked ||
-    user.isActive === false
-  ) {
-    throw new Error('Account is blocked or inactive');
+  if (user.status !== "active") {
+    throw {
+      statusCode: 403,
+      message: "Your account is blocked.",
+    };
   }
+
+  const token = signToken(user);
 
   return {
-    token: generateAuthToken(user),
-    user: sanitizeUser(user)
+    user: sanitizeUser(user),
+    token,
   };
 }
 
@@ -511,23 +319,563 @@ async function refreshAuth(refreshToken) {
 // =====================================================
 
 async function logout(userId, refreshToken) {
-  const user = await User.findById(userId);
-
-  if (!user) {
-    throw new Error('User not found');
+  if (refreshToken) {
+    await User.findByIdAndUpdate(
+      userId,
+      {
+        $pull: {
+          refreshTokens: {
+            tokenHash: refreshToken,
+          },
+        },
+      }
+    );
+  } else {
+    await User.findByIdAndUpdate(
+      userId,
+      {
+        $set: {
+          refreshTokens: [],
+        },
+      }
+    );
   }
 
-  if (refreshToken && user.refreshTokens) {
-    user.refreshTokens = user.refreshTokens.filter(
-      item => item.token !== refreshToken
+  return true;
+}
+
+// =====================================================
+// CREATE GMAIL SMTP TRANSPORTER
+// =====================================================
+
+function createEmailTransporter() {
+  const emailUser = (process.env.EMAIL_USER || "").trim();
+
+  const emailPass = (process.env.EMAIL_PASS || "").replace(/\s/g, "");
+
+  if (!emailUser || !emailPass) {
+    throw new Error(
+      "EMAIL_USER or EMAIL_PASS is missing"
     );
+  }
+
+  const emailHost =
+    (process.env.EMAIL_HOST || "smtp.gmail.com").trim();
+
+  const emailPort =
+    Number(process.env.EMAIL_PORT) || 587;
+
+  if (![465, 587].includes(emailPort)) {
+    throw new Error(
+      "Invalid SMTP port: " + emailPort
+    );
+  }
+
+  const secure = emailPort === 465;
+
+  console.log("SMTP HOST:", emailHost);
+  console.log("SMTP PORT:", emailPort);
+  console.log("SMTP SECURE:", secure);
+  console.log("SMTP USER CONFIGURED:", Boolean(emailUser));
+  console.log("SMTP PASSWORD CONFIGURED:", Boolean(emailPass));
+
+  return nodemailer.createTransport({
+    host: emailHost,
+    port: emailPort,
+    secure,
+
+    ...(emailPort === 587
+      ? { requireTLS: true }
+      : {}),
+
+    auth: {
+      user: emailUser,
+      pass: emailPass,
+    },
+
+    connectionTimeout: 30000,
+    greetingTimeout: 30000,
+    socketTimeout: 60000,
+
+    tls: {
+      minVersion: "TLSv1.2",
+      servername: emailHost,
+    },
+
+    logger: true,
+    debug: false,
+  });
+}
+
+// =====================================================
+// CLEAR PASSWORD RESET TOKEN
+// =====================================================
+
+async function clearPasswordResetToken(user) {
+  user.passwordResetToken = undefined;
+  user.passwordResetExpires = undefined;
+
+  await user.save({
+    validateBeforeSave: false,
+  });
+}
+
+// =====================================================
+// SEND PASSWORD RESET
+// =====================================================
+
+async function sendPasswordReset(email) {
+  if (!email || !String(email).trim()) {
+    throw {
+      statusCode: 400,
+      message: "Email is required.",
+    };
+  }
+
+  const normalizedEmail = String(email)
+    .trim()
+    .toLowerCase();
+
+  // ===================================================
+  // FIND USER
+  // ===================================================
+
+  const user = await User.findOne({
+    email: normalizedEmail,
+  });
+
+  // Keep generic response for non-existing emails.
+  if (!user) {
+    return null;
+  }
+
+  // ===================================================
+  // ADMIN PROTECTION
+  // ===================================================
+
+  if (user.role === "admin") {
+    throw {
+      statusCode: 403,
+      message:
+        "Admin users cannot use forgot password. Please contact system administrator.",
+    };
+  }
+
+  // ===================================================
+  // CREATE EMAIL TRANSPORTER
+  // ===================================================
+
+  let transporter;
+
+  try {
+    transporter = createEmailTransporter();
+
+    console.log(
+      "SMTP transporter created successfully."
+    );
+  } catch (error) {
+    console.error("SMTP TRANSPORTER ERROR:", {
+      message: error.message,
+      code: error.code,
+      command: error.command,
+      syscall: error.syscall,
+      address: error.address,
+      port: error.port,
+    });
+
+    await clearPasswordResetToken(user);
+
+    throw {
+      statusCode: 500,
+      message: "SMTP transporter configuration failed.",
+    };
+  }
+
+  try {
+    // ===================================================
+    // GENERATE RESET TOKEN
+    // ===================================================
+
+    const resetToken = crypto
+      .randomBytes(32)
+      .toString("hex");
+
+    // ===================================================
+    // HASH TOKEN BEFORE DATABASE STORAGE
+    // ===================================================
+
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+
+    user.passwordResetToken = hashedToken;
+
+    // Token valid for 1 hour.
+    user.passwordResetExpires =
+      Date.now() + 60 * 60 * 1000;
 
     await user.save();
+
+    console.log(
+      "Password reset token created for:",
+      normalizedEmail
+    );
+
+    // ===================================================
+    // VERIFY GMAIL SMTP
+    // ===================================================
+
+    try {
+      await transporter.verify();
+
+      console.log(
+        "Gmail SMTP connection verified successfully."
+      );
+    } catch (smtpError) {
+      console.error("SMTP VERIFICATION ERROR:", {
+        message: smtpError.message,
+        code: smtpError.code,
+        command: smtpError.command,
+        syscall: smtpError.syscall,
+        address: smtpError.address,
+        port: smtpError.port,
+      });
+
+      await clearPasswordResetToken(user);
+
+      throw {
+        statusCode: 500,
+        message:
+          "Gmail SMTP connection failed. Please check server SMTP connectivity.",
+      };
+    }
+
+    // ===================================================
+    // FRONTEND RESET URL
+    // ===================================================
+
+    const frontendUrl =
+      process.env.FRONTEND_URL ||
+      process.env.CLIENT_URL ||
+      "http://localhost:5173";
+
+    const resetLink =
+      `${frontendUrl.replace(/\/+$/, "")}` +
+      `/reset-password?token=${encodeURIComponent(resetToken)}`;
+
+    // ===================================================
+    // EMAIL CONTENT
+    // ===================================================
+
+    const safeName = user.name || "User";
+
+    const mailOptions = {
+      from:
+        process.env.EMAIL_FROM ||
+        process.env.EMAIL_USER,
+
+      to: user.email,
+
+      subject: "Password Reset Request - Vani",
+
+      text: `
+Hello ${safeName},
+
+We received a request to reset your Vani account password.
+
+Please use the following link to reset your password:
+
+${resetLink}
+
+This password reset link will expire in 1 hour.
+
+If you did not request a password reset, you can safely ignore this email.
+
+Regards,
+Vani Systems Team
+      `.trim(),
+
+      html: `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>Password Reset - Vani</title>
+        </head>
+
+        <body
+          style="
+            margin:0;
+            padding:0;
+            background:#f5f7fa;
+            font-family:Arial,Helvetica,sans-serif;
+          "
+        >
+          <div
+            style="
+              max-width:600px;
+              margin:40px auto;
+              padding:20px;
+            "
+          >
+            <div
+              style="
+                background:#ffffff;
+                border-radius:16px;
+                padding:32px;
+                box-shadow:0 4px 18px rgba(0,0,0,0.08);
+              "
+            >
+              <h2
+                style="
+                  margin:0 0 20px;
+                  color:#142b44;
+                "
+              >
+                Vani Systems
+              </h2>
+
+              <h1
+                style="
+                  margin:0 0 16px;
+                  color:#142b44;
+                  font-size:28px;
+                "
+              >
+                Password Reset Request
+              </h1>
+
+              <p
+                style="
+                  color:#526579;
+                  font-size:16px;
+                  line-height:1.6;
+                "
+              >
+                Hello ${safeName},
+              </p>
+
+              <p
+                style="
+                  color:#526579;
+                  font-size:16px;
+                  line-height:1.6;
+                "
+              >
+                We received a request to reset
+                your Vani account password.
+              </p>
+
+              <p
+                style="
+                  color:#526579;
+                  font-size:16px;
+                  line-height:1.6;
+                "
+              >
+                Click the button below to create
+                a new password:
+              </p>
+
+              <div
+                style="
+                  text-align:center;
+                  margin:30px 0;
+                "
+              >
+                <a
+                  href="${resetLink}"
+                  style="
+                    display:inline-block;
+                    background:#2563eb;
+                    color:#ffffff;
+                    text-decoration:none;
+                    padding:14px 28px;
+                    border-radius:8px;
+                    font-size:16px;
+                    font-weight:bold;
+                  "
+                >
+                  Reset Password
+                </a>
+              </div>
+
+              <p
+                style="
+                  color:#526579;
+                  font-size:14px;
+                  line-height:1.6;
+                "
+              >
+                This link will expire in
+                <strong>1 hour</strong>.
+              </p>
+
+              <p
+                style="
+                  color:#526579;
+                  font-size:14px;
+                  line-height:1.6;
+                "
+              >
+                If the button does not work,
+                copy and paste this link into
+                your browser:
+              </p>
+
+              <p
+                style="
+                  word-break:break-all;
+                  color:#2563eb;
+                  font-size:13px;
+                "
+              >
+                ${resetLink}
+              </p>
+
+              <hr
+                style="
+                  border:none;
+                  border-top:1px solid #e5e7eb;
+                  margin:30px 0;
+                "
+              />
+
+              <p
+                style="
+                  color:#7a8795;
+                  font-size:13px;
+                  line-height:1.5;
+                "
+              >
+                If you did not request a password
+                reset, you can safely ignore this email.
+              </p>
+
+              <p
+                style="
+                  color:#7a8795;
+                  font-size:13px;
+                  margin-top:24px;
+                "
+              >
+                Regards,<br />
+                <strong>Vani Systems Team</strong>
+              </p>
+            </div>
+          </div>
+        </body>
+      </html>
+      `,
+    };
+
+    // ===================================================
+    // SEND EMAIL
+    // ===================================================
+
+    try {
+      const info = await transporter.sendMail(mailOptions);
+
+      console.log(
+        "Password reset email sent successfully."
+      );
+
+      console.log("Message ID:", info.messageId);
+
+      console.log(
+        "Password reset email recipient:",
+        user.email
+      );
+    } catch (emailError) {
+      console.error("PASSWORD RESET EMAIL ERROR:", {
+        message: emailError.message,
+        code: emailError.code,
+        command: emailError.command,
+        response: emailError.response,
+        responseCode: emailError.responseCode,
+      });
+
+      await clearPasswordResetToken(user);
+
+      throw {
+        statusCode: 500,
+        message:
+          "Unable to send password reset email. Please check the Gmail SMTP configuration and App Password.",
+      };
+    }
+
+    // Return raw token to controller.
+    // Production controller must not expose this token in API response.
+    return resetToken;
+
+  } finally {
+    if (transporter) {
+      transporter.close();
+    }
+  }
+}
+
+// =====================================================
+// RESET PASSWORD
+// =====================================================
+
+async function resetPassword(token, newPassword) {
+  if (!token || !newPassword) {
+    throw {
+      statusCode: 400,
+      message:
+        "Reset token and new password are required.",
+    };
   }
 
-  return {
-    message: 'Logged out successfully'
-  };
+  if (String(newPassword).length < 6) {
+    throw {
+      statusCode: 400,
+      message: "Password must be at least 6 characters long.",
+    };
+  }
+
+  const hashedToken = crypto
+    .createHash("sha256")
+    .update(token)
+    .digest("hex");
+
+  const user = await User.findOne({
+    passwordResetToken: hashedToken,
+
+    passwordResetExpires: {
+      $gt: Date.now(),
+    },
+  });
+
+  if (!user) {
+    throw {
+      statusCode: 400,
+      message:
+        "Invalid or expired password reset token.",
+    };
+  }
+
+  const salt = await bcrypt.genSalt(
+    Number(process.env.BCRYPT_ROUNDS) || 12
+  );
+
+  user.passwordHash = await bcrypt.hash(
+    newPassword,
+    salt
+  );
+
+  user.passwordResetToken = undefined;
+  user.passwordResetExpires = undefined;
+
+  // Invalidate existing refresh tokens after password reset.
+  user.refreshTokens = [];
+
+  await user.save();
+
+  return sanitizeUser(user);
 }
 
 // =====================================================
@@ -538,7 +886,10 @@ async function getProfile(userId) {
   const user = await User.findById(userId);
 
   if (!user) {
-    throw new Error('User not found');
+    throw {
+      statusCode: 404,
+      message: "User not found.",
+    };
   }
 
   return sanitizeUser(user);
@@ -548,31 +899,69 @@ async function getProfile(userId) {
 // UPDATE USER PROFILE
 // =====================================================
 
-async function updateUserProfile(userId, updateData = {}) {
-  const user = await User.findById(userId);
-
-  if (!user) {
-    throw new Error('User not found');
-  }
-
+async function updateUserProfile(userId, payload) {
   const allowedFields = [
-    'name',
-    'addresses'
+    "name",
+    "phone",
+    "addresses",
   ];
 
+  const updateData = {};
+
   for (const field of allowedFields) {
-    if (Object.prototype.hasOwnProperty.call(updateData, field)) {
-      user[field] = updateData[field];
+    if (
+      Object.prototype.hasOwnProperty.call(
+        payload,
+        field
+      )
+    ) {
+      updateData[field] = payload[field];
     }
   }
 
-  // Phone number is not changed here because it is the
-  // verified login identity. A separate phone-change OTP
-  // verification flow should be used for changing it.
+  // ===================================================
+  // PASSWORD UPDATE
+  // ===================================================
 
-  await user.save();
+  if (payload.password) {
+    if (String(payload.password).length < 6) {
+      throw {
+        statusCode: 400,
+        message: "Password must be at least 6 characters long.",
+      };
+    }
 
-  return sanitizeUser(user);
+    const salt = await bcrypt.genSalt(
+      Number(process.env.BCRYPT_ROUNDS) || 12
+    );
+
+    updateData.passwordHash = await bcrypt.hash(
+      payload.password,
+      salt
+    );
+
+    updateData.refreshTokens = [];
+  }
+
+  const updatedUser = await User.findByIdAndUpdate(
+    userId,
+    {
+      $set: updateData,
+    },
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+
+  if (!updatedUser) {
+    throw {
+      statusCode: 404,
+      message: "User not found.",
+    };
+  }
+
+  return sanitizeUser(updatedUser);
 }
 
 // =====================================================
@@ -580,11 +969,18 @@ async function updateUserProfile(userId, updateData = {}) {
 // =====================================================
 
 module.exports = {
-  sendLoginOTP,
-  verifyLoginOTP,
+  registerUser,
+  loginUser,
   refreshAuth,
   logout,
+  sendPasswordReset,
+  resetPassword,
   getProfile,
-  updateUserProfile
+  updateUserProfile,
 };
+
+
+
+
+
 
