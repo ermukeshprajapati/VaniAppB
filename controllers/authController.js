@@ -101,7 +101,6 @@
 // };
 
 
-const { validationResult } = require("express-validator");
 const authService = require("../services/authService");
 
 // =====================================================
@@ -116,7 +115,7 @@ async function sendOTP(req, res, next) {
     if (!phone) {
       return res.status(400).json({
         status: "error",
-        message: "Mobile number is required.",
+        message: "Mobile number is required."
       });
     }
 
@@ -125,7 +124,7 @@ async function sendOTP(req, res, next) {
     return res.status(200).json({
       status: "success",
       message: result.message || "OTP sent successfully.",
-      data: result,
+      data: result
     });
   } catch (err) {
     next(err);
@@ -145,14 +144,14 @@ async function verifyOTP(req, res, next) {
     if (!phone || !otp) {
       return res.status(400).json({
         status: "error",
-        message: "Mobile number and OTP are required.",
+        message: "Mobile number and OTP are required."
       });
     }
 
     if (!/^\d{6}$/.test(otp)) {
       return res.status(400).json({
         status: "error",
-        message: "Please enter a valid 6-digit OTP.",
+        message: "Please enter a valid 6-digit OTP."
       });
     }
 
@@ -161,7 +160,12 @@ async function verifyOTP(req, res, next) {
     return res.status(200).json({
       status: "success",
       message: "Login successful.",
-      data: result,
+      data: {
+        token: result.token,
+        user: result.user,
+        role: result.role,
+        workerProfile: result.workerProfile || null
+      }
     });
   } catch (err) {
     next(err);
@@ -170,16 +174,17 @@ async function verifyOTP(req, res, next) {
 
 // =====================================================
 // REFRESH TOKEN
+// POST /api/auth/refresh
 // =====================================================
 
 async function refresh(req, res, next) {
   try {
-    const { refreshToken } = req.body || {};
+    const refreshToken = req.body?.refreshToken;
 
     if (!refreshToken) {
       return res.status(400).json({
         status: "error",
-        message: "refreshToken is required.",
+        message: "refreshToken is required."
       });
     }
 
@@ -187,7 +192,8 @@ async function refresh(req, res, next) {
 
     return res.status(200).json({
       status: "success",
-      data: result,
+      message: "Token refreshed successfully.",
+      data: result
     });
   } catch (err) {
     next(err);
@@ -195,18 +201,40 @@ async function refresh(req, res, next) {
 }
 
 // =====================================================
+// GET AUTHENTICATED USER ID
+// =====================================================
+
+function getAuthenticatedUserId(req) {
+  return (
+    req.auth?.userId ||
+    (req.auth?.role === "worker" ? null : req.user?._id) ||
+    req.user?.id ||
+    null
+  );
+}
+
+// =====================================================
 // LOGOUT
+// POST /api/auth/logout
 // =====================================================
 
 async function logout(req, res, next) {
   try {
+    const userId = getAuthenticatedUserId(req);
     const { refreshToken } = req.body || {};
 
-    await authService.logout(req.user.id, refreshToken);
+    if (!userId) {
+      return res.status(401).json({
+        status: "error",
+        message: "Authenticated User not found."
+      });
+    }
+
+    await authService.logout(userId, refreshToken);
 
     return res.status(200).json({
       status: "success",
-      message: "Logged out successfully.",
+      message: "Logged out successfully."
     });
   } catch (err) {
     next(err);
@@ -215,15 +243,28 @@ async function logout(req, res, next) {
 
 // =====================================================
 // GET LOGGED-IN USER
+// GET /api/auth/me
 // =====================================================
 
 async function getMe(req, res, next) {
   try {
-    const user = await authService.getProfile(req.user.id);
+    const userId = getAuthenticatedUserId(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        status: "error",
+        message: "Authenticated User not found."
+      });
+    }
+
+    const user = await authService.getProfile(userId);
 
     return res.status(200).json({
       status: "success",
-      data: { user },
+      data: {
+        user,
+        role: req.auth?.role || "user"
+      }
     });
   } catch (err) {
     next(err);
@@ -232,18 +273,31 @@ async function getMe(req, res, next) {
 
 // =====================================================
 // UPDATE PROFILE
+// PUT /api/auth/profile
 // =====================================================
 
 async function updateProfile(req, res, next) {
   try {
+    const userId = getAuthenticatedUserId(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        status: "error",
+        message: "Authenticated User not found."
+      });
+    }
+
     const updated = await authService.updateUserProfile(
-      req.user.id,
-      req.body
+      userId,
+      req.body || {}
     );
 
     return res.status(200).json({
       status: "success",
-      data: { user: updated },
+      message: "Profile updated successfully.",
+      data: {
+        user: updated
+      }
     });
   } catch (err) {
     next(err);
@@ -251,7 +305,7 @@ async function updateProfile(req, res, next) {
 }
 
 // =====================================================
-// EXPORT
+// EXPORTS
 // =====================================================
 
 module.exports = {
@@ -260,21 +314,8 @@ module.exports = {
   refresh,
   logout,
   getMe,
-  updateProfile,
+  updateProfile
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
