@@ -828,7 +828,3 @@ module.exports = {
   selectServices,
   updateLocation,
 };
-
-
-
-
