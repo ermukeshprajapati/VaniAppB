@@ -700,11 +700,12 @@
 // };
 
 
+const mongoose = require("mongoose");
 
 const bookingService = require("../services/bookingService");
 const workerMatchingService = require("../services/workerMatchingService");
+const Booking = require("../models/Booking");
 const { getLocationFromRequest } = require("../utils/location");
-const mongoose = require("mongoose");
 
 // ============================================================
 // HELPERS
@@ -742,21 +743,32 @@ function normalizeAddress(address) {
     };
   }
 
-  if (!address || typeof address !== "object" || Array.isArray(address)) {
+  if (
+    !address ||
+    typeof address !== "object" ||
+    Array.isArray(address)
+  ) {
     return null;
   }
 
   const normalized = {
-    houseNo: String(address.houseNo || address.house || "").trim(),
+    houseNo: String(
+      address.houseNo || address.house || ""
+    ).trim(),
+
     landmark: String(address.landmark || "").trim(),
+
     city: String(address.city || "").trim(),
+
     state: String(address.state || "").trim(),
+
     pincode: String(
       address.pincode ||
       address.postalCode ||
       address.zipCode ||
       ""
     ).trim(),
+
     fullAddress: String(
       address.fullAddress ||
       address.address ||
@@ -796,12 +808,12 @@ function normalizeLocation(pickupLocation) {
     latitude < -90 ||
     latitude > 90 ||
     longitude < -180 ||
-    longitude > 180
+    longitude > 180 ||
+    (latitude === 0 && longitude === 0)
   ) {
     return null;
   }
 
-  // [longitude, latitude] is required by GeoJSON.
   return {
     type: "Point",
     coordinates: [longitude, latitude],
@@ -871,7 +883,6 @@ async function createBooking(req, res, next) {
 
     // ========================================================
     // LOCATION DETECTION
-    // Only detect when address information is missing.
     // ========================================================
 
     const needsDetection =
@@ -968,15 +979,14 @@ async function createBooking(req, res, next) {
       : [];
 
     // ========================================================
-    // LOCATION
+    // BOOKING LOCATION
     // ========================================================
 
     const bookingLocation = normalizeLocation(pickupLocation);
 
     // ========================================================
     // CUSTOMER DETAILS
-    // Do not trust customer identity sent by frontend.
-    // Use authenticated user information.
+    // Authenticated User information is trusted.
     // ========================================================
 
     const customerName =
@@ -996,10 +1006,12 @@ async function createBooking(req, res, next) {
     // AMOUNT
     // ========================================================
 
-    const finalAmount =
-      Number(totalAmount) ||
-      Number(estimatedCharge) ||
-      0;
+    const amountValue =
+      totalAmount !== undefined && totalAmount !== null
+        ? totalAmount
+        : estimatedCharge;
+
+    const finalAmount = Number(amountValue ?? 0);
 
     if (!Number.isFinite(finalAmount) || finalAmount < 0) {
       return res.status(400).json({
@@ -1023,11 +1035,8 @@ async function createBooking(req, res, next) {
       bookingTime,
 
       paymentMethod: paymentMethod || "COD",
-
-      // Payment starts pending.
       paymentStatus: "pending",
 
-      // Worker matching starts after booking creation.
       bookingStatus: "SEARCHING_WORKER",
 
       totalAmount: finalAmount,
@@ -1039,6 +1048,16 @@ async function createBooking(req, res, next) {
         serviceName: serviceName || "",
         description: job || "",
       },
+
+      // Additional booking details are retained in the
+      // request context for compatibility with existing app.
+      destinationLocation,
+      distanceKm,
+      estimatedArrival,
+
+      customerName,
+      customerPhone,
+      customerEmail,
     });
 
     if (!booking) {
@@ -1048,42 +1067,58 @@ async function createBooking(req, res, next) {
       });
     }
 
-    console.log(
-      "BOOKING CREATED:",
-      booking._id
-    );
+    console.log("BOOKING CREATED:", booking._id);
 
     // ========================================================
-    // SEND REQUESTS THROUGH WORKER MATCHING SERVICE
+    // WORKER MATCHING
     // ========================================================
 
     let matchingResult = null;
     let matchingError = null;
 
     if (validServiceId) {
-      try {
-        matchingResult =
-          await workerMatchingService.sendBookingRequests(
-            booking._id
+      if (!bookingLocation) {
+        matchingError =
+          "Valid pickup location is required for worker matching.";
+
+        console.warn(matchingError);
+      } else {
+        try {
+          matchingResult =
+            await workerMatchingService.sendBookingRequests(
+              booking._id
+            );
+
+          console.log(
+            "WORKER MATCHING COMPLETED:",
+            matchingResult?.length || 0,
+            "requests created."
           );
+        } catch (error) {
+          matchingError = error.message;
 
-        console.log(
-          "WORKER MATCHING COMPLETED:",
-          matchingResult
-        );
-      } catch (error) {
-        matchingError = error.message;
-
-        console.error(
-          "WORKER MATCHING ERROR:",
-          error.message
-        );
+          console.error(
+            "WORKER MATCHING ERROR:",
+            error.message
+          );
+        }
       }
     } else {
       console.log(
         "Worker matching skipped: serviceId not provided."
       );
     }
+
+    // ========================================================
+    // FETCH UPDATED BOOKING
+    // ========================================================
+
+    const updatedBooking = await Booking.findById(
+      booking._id
+    )
+      .populate("userId", "name phone email")
+      .populate("workerId", "name phone status")
+      .lean();
 
     console.log("========================================");
 
@@ -1095,13 +1130,17 @@ async function createBooking(req, res, next) {
       status: "success",
       message: "Booking created successfully.",
 
-      data: booking,
+      data: updatedBooking || booking,
 
       workerMatching: {
         attempted: Boolean(validServiceId),
-        success: Boolean(validServiceId && !matchingError),
+        success: Boolean(
+          validServiceId &&
+          !matchingError &&
+          matchingResult !== null
+        ),
+        requestsSent: matchingResult?.length || 0,
         error: matchingError,
-        result: matchingResult,
       },
     });
   } catch (error) {
@@ -1163,11 +1202,15 @@ async function getBooking(req, res, next) {
     }
 
     const userId = getUserId(req);
-    const role = req.auth?.role || req.user?.role;
+    const role = String(
+      req.auth?.role || req.user?.role || ""
+    ).toLowerCase();
+
+    const bookingUserId =
+      booking.userId?._id || booking.userId;
 
     if (
-      String(booking.userId?._id || booking.userId) !==
-        String(userId) &&
+      String(bookingUserId) !== String(userId) &&
       role !== "admin"
     ) {
       return res.status(403).json({
@@ -1242,7 +1285,6 @@ async function adminAll(req, res, next) {
 
 // ============================================================
 // UPDATE PAYMENT STATUS
-// Admin / system
 // ============================================================
 
 async function updatePaymentStatus(req, res, next) {
@@ -1271,8 +1313,6 @@ async function updatePaymentStatus(req, res, next) {
       });
     }
 
-    const Booking = require("../models/Booking");
-
     const update = {
       paymentStatus: normalized,
     };
@@ -1281,17 +1321,16 @@ async function updatePaymentStatus(req, res, next) {
       update.paymentMethod = paymentMethod;
     }
 
-    const booking =
-      await Booking.findByIdAndUpdate(
-        req.params.id,
-        {
-          $set: update,
-        },
-        {
-          new: true,
-          runValidators: true,
-        }
-      );
+    const booking = await Booking.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: update,
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!booking) {
       return res.status(404).json({
@@ -1322,9 +1361,3 @@ module.exports = {
   adminAll,
   updatePaymentStatus,
 };
-
-
-
-
-
-
