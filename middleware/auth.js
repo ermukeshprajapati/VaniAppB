@@ -169,288 +169,6 @@
 
 
 
-// const jwt = require("jsonwebtoken");
-
-// const User = require("../models/User");
-// const Worker = require("../models/Worker");
-// const Admin = require("../models/Admin");
-
-// // =====================================================
-// // AUTHENTICATION MIDDLEWARE
-// // Verify JWT and attach authenticated account to req.user
-// // =====================================================
-
-// async function protect(req, res, next) {
-//   try {
-//     const authHeader = req.headers.authorization || "";
-
-//     if (!authHeader.startsWith("Bearer ")) {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Authentication token missing.",
-//       });
-//     }
-
-//     const token = authHeader.slice(7).trim();
-
-//     if (!token) {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Authentication token missing.",
-//       });
-//     }
-
-//     const secret = process.env.JWT_SECRET;
-
-//     if (!secret) {
-//       console.error("JWT_SECRET is missing in environment variables.");
-
-//       return res.status(500).json({
-//         status: "error",
-//         message: "Authentication configuration error.",
-//       });
-//     }
-
-//     // =================================================
-//     // VERIFY TOKEN
-//     // =================================================
-
-//     const decoded = jwt.verify(token, secret);
-
-//     if (!decoded || !decoded.id || !decoded.role) {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Invalid authentication token.",
-//       });
-//     }
-
-//     let account = null;
-
-//     // =================================================
-//     // ADMIN AUTHENTICATION
-//     // Admin model and login remain unchanged.
-//     // =================================================
-
-//     if (decoded.role === "admin") {
-//       account = await Admin.findById(decoded.id);
-
-//       if (!account) {
-//         return res.status(401).json({
-//           status: "error",
-//           message: "Admin account not found.",
-//         });
-//       }
-
-//       if (
-//         account.status &&
-//         account.status !== "active"
-//       ) {
-//         return res.status(403).json({
-//           status: "error",
-//           message: "Admin account is inactive.",
-//         });
-//       }
-
-//       req.user = account;
-//       req.auth = {
-//         role: "admin",
-//         userId: account._id,
-//       };
-
-//       return next();
-//     }
-
-//     // =================================================
-//     // WORKER AUTHENTICATION
-//     // Only approved workers can access worker routes.
-//     // =================================================
-
-//     if (decoded.role === "worker") {
-//       account = await Worker.findById(decoded.id);
-
-//       if (!account) {
-//         return res.status(401).json({
-//           status: "error",
-//           message: "Worker account not found.",
-//         });
-//       }
-
-//       if (account.status === "blocked") {
-//         return res.status(403).json({
-//           status: "error",
-//           message: "Your worker account has been blocked.",
-//         });
-//       }
-
-//       if (account.status === "rejected") {
-//         return res.status(403).json({
-//           status: "error",
-//           message: "Your worker application has been rejected.",
-//         });
-//       }
-
-//       if (account.status !== "approved") {
-//         return res.status(403).json({
-//           status: "403",
-//           message:
-//             "Your worker application is awaiting admin approval.",
-//         });
-//       }
-
-//       // Verify linked User account also exists and is active.
-//       const linkedUserId =
-//         decoded.userId || account.userId;
-
-//       if (!linkedUserId) {
-//         return res.status(401).json({
-//           status: "error",
-//           message: "Worker account is not linked to a User account.",
-//         });
-//       }
-
-//       const linkedUser = await User.findById(linkedUserId);
-
-//       if (!linkedUser) {
-//         return res.status(401).json({
-//           status: "error",
-//           message: "Linked User account not found.",
-//         });
-//       }
-
-//       if (
-//         linkedUser.isBlocked === true ||
-//         linkedUser.isActive === false ||
-//         linkedUser.status === "blocked" ||
-//         linkedUser.status === "inactive"
-//       ) {
-//         return res.status(403).json({
-//           status: "error",
-//           message: "Your linked account is blocked or inactive.",
-//         });
-//       }
-
-//       req.user = account;
-
-//       req.auth = {
-//         role: "worker",
-//         userId: linkedUser._id,
-//         workerId: account._id,
-//       };
-
-//       return next();
-//     }
-
-//     // =================================================
-//     // NORMAL USER AUTHENTICATION
-//     // Phone OTP authenticated User.
-//     // =================================================
-
-//     if (
-//       decoded.role === "user" ||
-//       decoded.role === "customer"
-//     ) {
-//       account = await User.findById(decoded.id);
-
-//       if (!account) {
-//         return res.status(401).json({
-//           status: "error",
-//           message: "User account not found.",
-//         });
-//       }
-
-//       if (
-//         account.isBlocked === true ||
-//         account.isActive === false ||
-//         account.status === "blocked" ||
-//         account.status === "inactive"
-//       ) {
-//         return res.status(403).json({
-//           status: "error",
-//           message: "Your account is blocked or inactive.",
-//         });
-//       }
-
-//       req.user = account;
-
-//       req.auth = {
-//         role: "user",
-//         userId: account._id,
-//       };
-
-//       return next();
-//     }
-
-//     // =================================================
-//     // UNKNOWN ROLE
-//     // =================================================
-
-//     return res.status(403).json({
-//       status: "error",
-//       message: "Invalid account role.",
-//     });
-
-//   } catch (error) {
-//     console.error("Auth Middleware Error:", error.message);
-
-//     if (error.name === "TokenExpiredError") {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Authentication token has expired. Please login again.",
-//       });
-//     }
-
-//     if (error.name === "JsonWebTokenError") {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Invalid authentication token.",
-//       });
-//     }
-
-//     return res.status(401).json({
-//       status: "error",
-//       message: "Authentication failed.",
-//     });
-//   }
-// }
-
-// // =====================================================
-// // ROLE AUTHORIZATION
-// // =====================================================
-
-// function authorizeRoles(...roles) {
-//   return (req, res, next) => {
-//     if (!req.user) {
-//       return res.status(401).json({
-//         status: "error",
-//         message: "Please login first.",
-//       });
-//     }
-
-//     const currentRole =
-//       req.auth?.role || req.user.role;
-
-//     if (!roles.includes(currentRole)) {
-//       return res.status(403).json({
-//         status: "error",
-//         message: "Access denied.",
-//       });
-//     }
-
-//     next();
-//   };
-// }
-
-// // =====================================================
-// // EXPORT
-// // =====================================================
-
-// module.exports = {
-//   protect,
-//   authorizeRoles,
-// };
-
-
-
 const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
@@ -459,7 +177,7 @@ const Admin = require("../models/Admin");
 
 // =====================================================
 // AUTHENTICATION MIDDLEWARE
-// User OTP + Worker OTP + Admin authentication
+// Verify JWT and attach authenticated account to req.user
 // =====================================================
 
 async function protect(req, res, next) {
@@ -494,7 +212,7 @@ async function protect(req, res, next) {
     }
 
     // =================================================
-    // VERIFY JWT
+    // VERIFY TOKEN
     // =================================================
 
     const decoded = jwt.verify(token, secret);
@@ -506,16 +224,15 @@ async function protect(req, res, next) {
       });
     }
 
-    const tokenRole = String(decoded.role).toLowerCase();
+    let account = null;
 
     // =================================================
     // ADMIN AUTHENTICATION
-    // Existing Admin login remains unchanged.
-    // Legacy Admin tokens without tokenType are accepted.
+    // Admin model and login remain unchanged.
     // =================================================
 
-    if (tokenRole === "admin") {
-      const account = await Admin.findById(decoded.id);
+    if (decoded.role === "admin") {
+      account = await Admin.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -526,7 +243,7 @@ async function protect(req, res, next) {
 
       if (
         account.status &&
-        String(account.status).toLowerCase() !== "active"
+        account.status !== "active"
       ) {
         return res.status(403).json({
           status: "error",
@@ -535,7 +252,6 @@ async function protect(req, res, next) {
       }
 
       req.user = account;
-
       req.auth = {
         role: "admin",
         userId: account._id,
@@ -545,30 +261,12 @@ async function protect(req, res, next) {
     }
 
     // =================================================
-    // USER / WORKER ACCESS TOKEN VALIDATION
-    // Refresh tokens are never accepted here.
-    // =================================================
-
-    if (
-      tokenRole === "user" ||
-      tokenRole === "customer" ||
-      tokenRole === "worker"
-    ) {
-      if (decoded.tokenType !== "access") {
-        return res.status(401).json({
-          status: "error",
-          message: "Invalid access token. Please login again.",
-        });
-      }
-    }
-
-    // =================================================
     // WORKER AUTHENTICATION
-    // Only approved and linked workers can access routes.
+    // Only approved workers can access worker routes.
     // =================================================
 
-    if (tokenRole === "worker") {
-      const account = await Worker.findById(decoded.id);
+    if (decoded.role === "worker") {
+      account = await Worker.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -577,50 +275,40 @@ async function protect(req, res, next) {
         });
       }
 
-      const workerStatus = String(
-        account.status || ""
-      ).toLowerCase();
-
-      if (workerStatus === "blocked") {
+      if (account.status === "blocked") {
         return res.status(403).json({
           status: "error",
           message: "Your worker account has been blocked.",
         });
       }
 
-      if (workerStatus === "rejected") {
+      if (account.status === "rejected") {
         return res.status(403).json({
           status: "error",
           message: "Your worker application has been rejected.",
         });
       }
 
-      if (workerStatus !== "approved") {
+      if (account.status !== "approved") {
         return res.status(403).json({
-          status: "error",
-          message: "Your worker application is awaiting admin approval.",
+          status: "403",
+          message:
+            "Your worker application is awaiting admin approval.",
         });
       }
 
-      // Worker must be linked to a User account.
-      if (!account.userId || !decoded.userId) {
+      // Verify linked User account also exists and is active.
+      const linkedUserId =
+        decoded.userId || account.userId;
+
+      if (!linkedUserId) {
         return res.status(401).json({
           status: "error",
           message: "Worker account is not linked to a User account.",
         });
       }
 
-      // Token User ID and Worker linked User ID must match.
-      if (
-        String(decoded.userId) !== String(account.userId)
-      ) {
-        return res.status(401).json({
-          status: "error",
-          message: "Invalid Worker account linkage.",
-        });
-      }
-
-      const linkedUser = await User.findById(account.userId);
+      const linkedUser = await User.findById(linkedUserId);
 
       if (!linkedUser) {
         return res.status(401).json({
@@ -632,9 +320,8 @@ async function protect(req, res, next) {
       if (
         linkedUser.isBlocked === true ||
         linkedUser.isActive === false ||
-        ["blocked", "inactive"].includes(
-          String(linkedUser.status || "").toLowerCase()
-        )
+        linkedUser.status === "blocked" ||
+        linkedUser.status === "inactive"
       ) {
         return res.status(403).json({
           status: "error",
@@ -655,11 +342,14 @@ async function protect(req, res, next) {
 
     // =================================================
     // NORMAL USER AUTHENTICATION
-    // Phone number + OTP login.
+    // Phone OTP authenticated User.
     // =================================================
 
-    if (tokenRole === "user" || tokenRole === "customer") {
-      const account = await User.findById(decoded.id);
+    if (
+      decoded.role === "user" ||
+      decoded.role === "customer"
+    ) {
+      account = await User.findById(decoded.id);
 
       if (!account) {
         return res.status(401).json({
@@ -671,9 +361,8 @@ async function protect(req, res, next) {
       if (
         account.isBlocked === true ||
         account.isActive === false ||
-        ["blocked", "inactive"].includes(
-          String(account.status || "").toLowerCase()
-        )
+        account.status === "blocked" ||
+        account.status === "inactive"
       ) {
         return res.status(403).json({
           status: "error",
@@ -737,31 +426,17 @@ function authorizeRoles(...roles) {
       });
     }
 
-    let currentRole = String(
-      req.auth?.role || req.user.role || ""
-    ).toLowerCase();
+    const currentRole =
+      req.auth?.role || req.user.role;
 
-    // Backward compatibility.
-    if (currentRole === "customer") {
-      currentRole = "user";
-    }
-
-    const allowedRoles = roles.map((role) => {
-      const normalizedRole = String(role).toLowerCase();
-
-      return normalizedRole === "customer"
-        ? "user"
-        : normalizedRole;
-    });
-
-    if (!allowedRoles.includes(currentRole)) {
+    if (!roles.includes(currentRole)) {
       return res.status(403).json({
         status: "error",
         message: "Access denied.",
       });
     }
 
-    return next();
+    next();
   };
 }
 
@@ -773,3 +448,4 @@ module.exports = {
   protect,
   authorizeRoles,
 };
+
