@@ -135,6 +135,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // USER AND WORKER
     // ========================================================
+
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -152,6 +153,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // BOOKING IDENTIFIERS
     // ========================================================
+
     orderId: {
       type: String,
       unique: true,
@@ -167,8 +169,32 @@ const bookingSchema = new mongoose.Schema(
     },
 
     // ========================================================
+    // CUSTOMER DETAILS
+    // ========================================================
+
+    customerName: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    customerPhone: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    customerEmail: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+    },
+
+    // ========================================================
     // PRODUCTS
     // ========================================================
+
     products: [
       {
         productId: {
@@ -198,6 +224,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // CUSTOMER ADDRESS
     // ========================================================
+
     address: {
       houseNo: {
         type: String,
@@ -237,8 +264,9 @@ const bookingSchema = new mongoose.Schema(
     },
 
     // ========================================================
-    // CUSTOMER LOCATION
+    // PICKUP / CUSTOMER LOCATION
     // ========================================================
+
     location: {
       type: {
         type: String,
@@ -253,8 +281,33 @@ const bookingSchema = new mongoose.Schema(
     },
 
     // ========================================================
+    // DESTINATION LOCATION
+    // ========================================================
+
+    destinationLocation: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+
+    // ========================================================
+    // DISTANCE AND ESTIMATED ARRIVAL
+    // ========================================================
+
+    distanceKm: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    estimatedArrival: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+
+    // ========================================================
     // SERVICE DETAILS
     // ========================================================
+
     serviceDetails: {
       serviceId: {
         type: mongoose.Schema.Types.ObjectId,
@@ -276,6 +329,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // BOOKING SCHEDULE
     // ========================================================
+
     bookingDate: {
       type: String,
       default: "",
@@ -289,6 +343,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // PAYMENT
     // ========================================================
+
     paymentMethod: {
       type: String,
       default: "COD",
@@ -310,6 +365,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // BOOKING STATUS
     // ========================================================
+
     bookingStatus: {
       type: String,
       enum: [
@@ -328,6 +384,7 @@ const bookingSchema = new mongoose.Schema(
     // ========================================================
     // WORK COMPLETION PROOF
     // ========================================================
+
     workProof: {
       images: {
         type: [String],
@@ -375,8 +432,5 @@ bookingSchema.index({
 module.exports =
   mongoose.models.Booking ||
   mongoose.model("Booking", bookingSchema);
-
-
-
 
 
