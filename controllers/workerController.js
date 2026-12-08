@@ -803,57 +803,57 @@ exports.getAssignedBooking =
 // UPDATE BOOKING STATUS
 // =====================================================
 
-// exports.updateBookingStatus =
-//   async (
-//     req,
-//     res,
-//     next
-//   ) => {
-//     try {
-//       const {
-//         bookingId,
-//       } = req.params;
+exports.updateBookingStatus =
+  async (
+    req,
+    res,
+    next
+  ) => {
+    try {
+      const {
+        bookingId,
+      } = req.params;
 
-//       const {
-//         status,
-//       } = req.body;
+      const {
+        status,
+      } = req.body;
 
-//       if (!status) {
-//         return res.status(400).json({
-//           status: "error",
-//           message:
-//             "Status is required.",
-//         });
-//       }
+      if (!status) {
+        return res.status(400).json({
+          status: "error",
+          message:
+            "Status is required.",
+        });
+      }
 
-//       const worker =
-//         await Worker.findById(
-//           req.user.id
-//         );
+      const worker =
+        await Worker.findById(
+          req.user.id
+        );
 
-//       if (!worker) {
-//         return res.status(404).json({
-//           status: "error",
-//           message:
-//             "Worker profile not found.",
-//         });
-//       }
+      if (!worker) {
+        return res.status(404).json({
+          status: "error",
+          message:
+            "Worker profile not found.",
+        });
+      }
 
-//       const booking =
-//         await workerMatchingService.updateBookingStatus(
-//           bookingId,
-//           worker._id,
-//           status
-//         );
+      const booking =
+        await workerMatchingService.updateBookingStatus(
+          bookingId,
+          worker._id,
+          status
+        );
 
-//       return res.status(200).json({
-//         status: "success",
-//         data: booking,
-//       });
-//     } catch (err) {
-//       next(err);
-//     }
-//   };
+      return res.status(200).json({
+        status: "success",
+        data: booking,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
 
 
 // =====================================================
