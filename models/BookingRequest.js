@@ -86,192 +86,20 @@
 
 
 
-// const mongoose = require("mongoose");
-
-// const bookingRequestSchema = new mongoose.Schema(
-//   {
-//     bookingId: {
-//       type: mongoose.Schema.Types.ObjectId,
-//       ref: "Booking",
-//       required: true,
-//     },
-
-//     workerId: {
-//       type: mongoose.Schema.Types.ObjectId,
-//       ref: "Worker",
-//       required: true,
-//     },
-
-//     userId: {
-//       type: mongoose.Schema.Types.ObjectId,
-//       ref: "User",
-//       required: true,
-//     },
-
-//     serviceId: {
-//       type: mongoose.Schema.Types.ObjectId,
-//       ref: "Service",
-//       required: true,
-//     },
-
-//     // ========================================================
-//     // CUSTOMER DETAILS
-//     // ========================================================
-//     customerName: {
-//       type: String,
-//       default: "",
-//       trim: true,
-//     },
-
-//     customerPhone: {
-//       type: String,
-//       default: "",
-//       trim: true,
-//     },
-
-//     customerEmail: {
-//       type: String,
-//       default: "",
-//       trim: true,
-//     },
-
-//     // ========================================================
-//     // CUSTOMER ADDRESS
-//     // ========================================================
-//     customerAddress: {
-//       houseNo: {
-//         type: String,
-//         default: "",
-//       },
-
-//       landmark: {
-//         type: String,
-//         default: "",
-//       },
-
-//       city: {
-//         type: String,
-//         default: "",
-//       },
-
-//       state: {
-//         type: String,
-//         default: "",
-//       },
-
-//       pincode: {
-//         type: String,
-//         default: "",
-//       },
-
-//       fullAddress: {
-//         type: String,
-//         default: "",
-//       },
-//     },
-
-//     // ========================================================
-//     // DISTANCE
-//     // ========================================================
-//     distance: {
-//       type: Number,
-//       required: true,
-//       default: 0,
-//     },
-
-//     // ========================================================
-//     // REQUEST STATUS
-//     // ========================================================
-//     status: {
-//       type: String,
-//       enum: [
-//         "PENDING",
-//         "SENT",
-//         "ACCEPTED",
-//         "REJECTED",
-//         "EXPIRED",
-//         "CANCELLED",
-//       ],
-//       default: "PENDING",
-//     },
-
-//     sentAt: {
-//       type: Date,
-//       default: null,
-//     },
-
-//     acceptedAt: {
-//       type: Date,
-//       default: null,
-//     },
-
-//     rejectedAt: {
-//       type: Date,
-//       default: null,
-//     },
-
-//     expiredAt: {
-//       type: Date,
-//       default: null,
-//     },
-
-//     cancelledAt: {
-//       type: Date,
-//       default: null,
-//     },
-//   },
-//   {
-//     timestamps: true,
-//   }
-// );
-
-// // ============================================================
-// // INDEXES
-// // ============================================================
-
-// bookingRequestSchema.index(
-//   { bookingId: 1, workerId: 1 },
-//   { unique: true }
-// );
-
-// bookingRequestSchema.index({
-//   workerId: 1,
-//   status: 1,
-// });
-
-// bookingRequestSchema.index({
-//   bookingId: 1,
-//   status: 1,
-// });
-
-// // ============================================================
-// // EXPORT
-// // ============================================================
-
-// module.exports =
-//   mongoose.models.BookingRequest ||
-//   mongoose.model("BookingRequest", bookingRequestSchema);
-
-
 const mongoose = require("mongoose");
 
 const bookingRequestSchema = new mongoose.Schema(
   {
-    // ========================================================
-    // BOOKING REFERENCES
-    // ========================================================
     bookingId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Booking",
       required: true,
-      index: true,
     },
 
     workerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Worker",
       required: true,
-      index: true,
     },
 
     userId: {
@@ -305,7 +133,6 @@ const bookingRequestSchema = new mongoose.Schema(
       type: String,
       default: "",
       trim: true,
-      lowercase: true,
     },
 
     // ========================================================
@@ -315,48 +142,41 @@ const bookingRequestSchema = new mongoose.Schema(
       houseNo: {
         type: String,
         default: "",
-        trim: true,
       },
 
       landmark: {
         type: String,
         default: "",
-        trim: true,
       },
 
       city: {
         type: String,
         default: "",
-        trim: true,
       },
 
       state: {
         type: String,
         default: "",
-        trim: true,
       },
 
       pincode: {
         type: String,
         default: "",
-        trim: true,
       },
 
       fullAddress: {
         type: String,
         default: "",
-        trim: true,
       },
     },
 
     // ========================================================
-    // DISTANCE IN METERS
+    // DISTANCE
     // ========================================================
     distance: {
       type: Number,
       required: true,
       default: 0,
-      min: 0,
     },
 
     // ========================================================
@@ -373,12 +193,8 @@ const bookingRequestSchema = new mongoose.Schema(
         "CANCELLED",
       ],
       default: "PENDING",
-      index: true,
     },
 
-    // ========================================================
-    // REQUEST TIMESTAMPS
-    // ========================================================
     sentAt: {
       type: Date,
       default: null,
@@ -403,21 +219,6 @@ const bookingRequestSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-
-    // ========================================================
-    // REQUEST REASONS
-    // ========================================================
-    rejectionReason: {
-      type: String,
-      default: "",
-      trim: true,
-    },
-
-    cancelReason: {
-      type: String,
-      default: "",
-      trim: true,
-    },
   },
   {
     timestamps: true,
@@ -428,39 +229,25 @@ const bookingRequestSchema = new mongoose.Schema(
 // INDEXES
 // ============================================================
 
-// One worker can receive only one request for a booking.
 bookingRequestSchema.index(
-  {
-    bookingId: 1,
-    workerId: 1,
-  },
-  {
-    unique: true,
-  }
+  { bookingId: 1, workerId: 1 },
+  { unique: true }
 );
 
-// Worker request history and pending requests.
 bookingRequestSchema.index({
   workerId: 1,
   status: 1,
-  createdAt: -1,
 });
 
-// Booking request status lookup.
 bookingRequestSchema.index({
   bookingId: 1,
   status: 1,
 });
 
-// User booking request history.
-bookingRequestSchema.index({
-  userId: 1,
-  createdAt: -1,
-});
-
 // ============================================================
 // EXPORT
 // ============================================================
+
 module.exports =
   mongoose.models.BookingRequest ||
   mongoose.model("BookingRequest", bookingRequestSchema);
