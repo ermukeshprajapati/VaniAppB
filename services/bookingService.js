@@ -324,7 +324,7 @@
 // };
 
 
-
+\
 const Booking = require("../models/Booking");
 const Address = require("../models/Address");
 const mongoose = require("mongoose");
@@ -374,10 +374,12 @@ async function createBooking(payload) {
   // SAVE CUSTOMER ADDRESS
   // ==========================================================
 
-  if (payload.address) {
+  if (
+    payload.address &&
+    typeof payload.address === "object"
+  ) {
     const address = await Address.create({
       userId: payload.userId,
-
       houseNo: payload.address.houseNo || "",
       landmark: payload.address.landmark || "",
       city: payload.address.city || "",
@@ -426,6 +428,18 @@ async function createBooking(payload) {
   }
 
   // ==========================================================
+  // VALIDATE SERVICE DETAILS
+  // ==========================================================
+
+  const serviceId =
+    payload.serviceDetails?.serviceId &&
+    mongoose.isValidObjectId(
+      payload.serviceDetails.serviceId
+    )
+      ? payload.serviceDetails.serviceId
+      : null;
+
+  // ==========================================================
   // CREATE BOOKING DOCUMENT
   // ==========================================================
 
@@ -460,8 +474,7 @@ async function createBooking(payload) {
     location,
 
     serviceDetails: {
-      serviceId:
-        payload.serviceDetails?.serviceId || null,
+      serviceId,
 
       serviceName:
         payload.serviceDetails?.serviceName || "",
@@ -476,7 +489,7 @@ async function createBooking(payload) {
     booking.bookingId
   );
 
-  // Worker matching is intentionally handled by
+  // Worker matching is handled only in
   // controllers/bookingController.js.
   // Do not call workerMatchingService here.
   // This prevents duplicate BookingRequest documents.
@@ -585,7 +598,3 @@ module.exports = {
   changeBookingStatus,
   listAllBookings,
 };
-
-
-
-
