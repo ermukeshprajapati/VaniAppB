@@ -259,11 +259,12 @@
 // module.exports = router;
 
 
-const express = require('express');
-const { body, validationResult } = require('express-validator');
 
-const authController = require('../controllers/authController');
-const { protect } = require('../middleware/auth');
+const express = require("express");
+const { body, validationResult } = require("express-validator");
+
+const authController = require("../controllers/authController");
+const { protect } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -276,8 +277,8 @@ function validateRequest(req, res, next) {
 
   if (!errors.isEmpty()) {
     return res.status(400).json({
-      status: 'error',
-      message: 'Validation failed',
+      status: "error",
+      message: "Validation failed",
       errors: errors.array()
     });
   }
@@ -286,20 +287,29 @@ function validateRequest(req, res, next) {
 }
 
 // =====================================================
+// PHONE VALIDATION
+// Supports:
+// 9876543210
+// 919876543210
+// +919876543210
+// =====================================================
+
+const phoneValidation = body("phone")
+  .trim()
+  .notEmpty()
+  .withMessage("Mobile number is required")
+  .matches(/^(?:\+?91)?[6-9]\d{9}$/)
+  .withMessage("Please enter a valid Indian mobile number");
+
+// =====================================================
 // SEND OTP
 // POST /api/auth/send-otp
 // =====================================================
 
 router.post(
-  '/send-otp',
+  "/send-otp",
   [
-    body('phone')
-      .trim()
-      .notEmpty()
-      .withMessage('Mobile number is required')
-      .matches(/^(?:\+91)?[6-9]\d{9}$/)
-      .withMessage('Please enter a valid Indian mobile number'),
-
+    phoneValidation,
     validateRequest
   ],
   authController.sendOTP
@@ -311,21 +321,16 @@ router.post(
 // =====================================================
 
 router.post(
-  '/verify-otp',
+  "/verify-otp",
   [
-    body('phone')
-      .trim()
-      .notEmpty()
-      .withMessage('Mobile number is required')
-      .matches(/^(?:\+91)?[6-9]\d{9}$/)
-      .withMessage('Please enter a valid Indian mobile number'),
+    phoneValidation,
 
-    body('otp')
+    body("otp")
       .trim()
       .notEmpty()
-      .withMessage('OTP is required')
+      .withMessage("OTP is required")
       .matches(/^\d{6}$/)
-      .withMessage('OTP must be 6 digits'),
+      .withMessage("OTP must be 6 digits"),
 
     validateRequest
   ],
@@ -338,7 +343,7 @@ router.post(
 // =====================================================
 
 router.post(
-  '/refresh',
+  "/refresh",
   authController.refresh
 );
 
@@ -348,7 +353,7 @@ router.post(
 // =====================================================
 
 router.get(
-  '/me',
+  "/me",
   protect,
   authController.getMe
 );
@@ -359,7 +364,7 @@ router.get(
 // =====================================================
 
 router.put(
-  '/profile',
+  "/profile",
   protect,
   authController.updateProfile
 );
@@ -370,7 +375,7 @@ router.put(
 // =====================================================
 
 router.post(
-  '/logout',
+  "/logout",
   protect,
   authController.logout
 );
@@ -380,12 +385,3 @@ router.post(
 // =====================================================
 
 module.exports = router;
-
-
-
-
-
-
-
-
-
